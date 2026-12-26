@@ -7,7 +7,8 @@
 
 **当前状态**：
 - 最新版本为 **v1.3.0**（versionCode 23，2026-12-26），发布说明位于 `doc/releases/v1.3.0.md`。
-- v1.3.0 发布内容：全屏安全区与透明系统栏（标题栏模糊覆盖状态栏、列表透出）、无文字自适应搜索标题栏与系统返回键、详情展开 / 收起含标签、首页继续阅读直达阅读器对应章节页码、主题 / 字号 / 界面重整、跨章慢图与断网续读、下载断网续传与目录迁移保护。
+- v1.3.0 发布内容：全屏安全区与透明系统栏（标题栏模糊覆盖状态栏、列表透出）、无文字自适应搜索标题栏与系统返回键、详情展开 / 收起含标签、首页继续阅读直达阅读器对应章节页码、主题 / 字号 / 界面重整、跨章慢图与断网续读、下载断网续传与目录迁移保护、收藏状态缓存同步与收藏页取消收藏。
+- v1.3.0 收藏修复：`comic_cache` 增列 `isFavorite`（旧行迁移为 -1 未知，详情联网静默补验写回 0/1）；`DetailCache.updateFavoriteFlag` 仅改收藏标记并保留评论/章节；详情收藏 / 取消收藏即时写回缓存并处理刷新竞态。收藏页 `ComicRow` 增 `showUnfavorite` 行尾按钮，`ListItem` 支持长按确认调用 `JmApi.favoriteComic(id, null)`，成功后移除列表项、所有收藏夹首屏缓存与详情缓存；页面重新可见时节流调用 `loadFolders()` 静默刷新。
 - 版本三处需同步：`AppScope/app.json5`（versionCode/versionName）、`Constants.APP_VERSION`（关于页/设置页动态显示）、`Changelog.ets`（应用内更新日志，倒序新增条目）
 - `feature/compat-sdk20` 分支：`compatibleSdkVersion` 降至 `6.0.0(20)` + 新 API 版本守卫与低版本降级（0 编译兼容告警，真机冒烟通过），**已推送、暂未合并且暂不发版**
 - `feature/v1.2-optimization` 分支：v1.2.0 优化内容（P0 修复、性能/异步 I/O、i18n、CI、单测、JmCrypto/ReaderImageCache 拆分、systemMaterial 清理），已真机回归并合并 master（可保留作后续对照）
