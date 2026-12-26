@@ -85,6 +85,31 @@ export class ListCache {
     await Settings.setString(ListCache.favKey(userId) + '_comics_' + folderId, JSON.stringify(wrapper));
   }
 
+  /** 取消收藏后从「全部」及所有已加载收藏夹的首屏缓存中移除该作品，避免切换收藏夹/冷启动回显旧数据 */
+  static async removeComicFromFolderCaches(userId: string, comicId: string, folderIds: string[]): Promise<void> {
+    const ids: Set<string> = new Set<string>(['0']);
+    for (let i = 0; i < folderIds.length; i++) {
+      if (folderIds[i].length > 0) {
+        ids.add(folderIds[i]);
+      }
+    }
+    for (const folderId of ids) {
+      const cached: CachedComicPage | null = await ListCache.loadFolderComics(userId, folderId);
+      if (cached === null) {
+        continue;
+      }
+      const remaining: Comic[] = [];
+      for (let i = 0; i < cached.comics.length; i++) {
+        if (cached.comics[i].id !== comicId) {
+          remaining.push(cached.comics[i]);
+        }
+      }
+      if (remaining.length !== cached.comics.length) {
+        await ListCache.saveFolderComics(userId, folderId, remaining, cached.maxPage);
+      }
+    }
+  }
+
   // ---- 发现页 ----
 
   static async savedAt(latest: boolean): Promise<number> {

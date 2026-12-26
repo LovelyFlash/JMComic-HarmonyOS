@@ -133,6 +133,8 @@ export class DetailCache {
     comic.comments = row.commentCount;
     comic.chapters = DetailCache.parseChapters(row.chaptersJson);
     comic.relatedComics = DetailCache.parseRelated(row.relatedJson);
+    comic.isFavorite = row.isFavorite === 1;
+    comic.favoriteSynced = row.isFavorite >= 0;
     return comic;
   }
 
@@ -229,6 +231,20 @@ export class DetailCache {
       await Database.upsertComicCache(row);
     } catch (e) {
       Logger.warn(TAG, `updateComic failed: ${comic.id} ${Logger.describe(e)}`);
+    }
+  }
+
+  /** 仅更新缓存详情的收藏标记，保留章节、评论与相关推荐；无缓存行时忽略 */
+  static async updateFavoriteFlag(comicId: string, source: string, isFavorite: boolean): Promise<void> {
+    try {
+      const row: ComicCacheRow | null = await Database.queryComicCache(comicId, source);
+      if (row === null) {
+        return;
+      }
+      row.isFavorite = isFavorite ? 1 : 0;
+      await Database.upsertComicCache(row);
+    } catch (e) {
+      Logger.warn(TAG, `updateFavoriteFlag failed: ${comicId} ${Logger.describe(e)}`);
     }
   }
 
@@ -375,6 +391,7 @@ export class DetailCache {
     row.categoriesJson = JSON.stringify(comic.categories);
     row.chaptersJson = DetailCache.chaptersToJson(comic.chapters);
     row.relatedJson = DetailCache.relatedToJson(comic.relatedComics);
+    row.isFavorite = comic.favoriteSynced ? (comic.isFavorite ? 1 : 0) : -1;
     return row;
   }
 

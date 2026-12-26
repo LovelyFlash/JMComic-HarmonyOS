@@ -68,6 +68,8 @@ export struct ComicDetailPage {
   @State isDownloaded: boolean = false
   /** 章节列表数据源（LazyForEach 惰性构建，排序/展开走 replaceAll 全量刷新） */
   private chapterSource: ArrayDataSource<Chapter> = new ArrayDataSource<Chapter>()
+  /** 当前收藏状态是否已确认（旧缓存为未知，联网后静默补验） */
+  private favoriteSynced: boolean = false
   
   @StorageProp('themeColor') themeColor: string = DEFAULT_THEME_COLOR
   @StorageProp('topAvoidHeight') topAvoid: number = 0
@@ -109,6 +111,9 @@ export struct ComicDetailPage {
       // 离线优先但缓存缺相关推荐（旧版本建的行）时也后台补一次：静默刷新不阻塞，离线时失败自动忽略
       if (!preferLocal || cached.relatedComics.length === 0) {
         this.refreshDetail();
+      } else if (!this.favoriteSynced && JmApi.isLoggedIn()) {
+        // 旧版详情缓存未保存收藏状态（迁移为未知），联网时静默补验一次并写回
+        void this.syncFavoriteState();
       }
       return;
     }
@@ -122,6 +127,9 @@ export struct ComicDetailPage {
         await this.refreshDownloadState();
         if (online) {
           this.maybeHealCover();
+          if (!this.favoriteSynced && JmApi.isLoggedIn()) {
+            void this.syncFavoriteState();
+          }
         }
         return;
       }
@@ -158,6 +166,7 @@ export struct ComicDetailPage {
       this.chapters = this.comic.chapters;
       this.chapterSource.replaceAll(this.displayChapters());
       this.isFavorite = this.comic.isFavorite;
+      this.favoriteSynced = this.comic.favoriteSynced;
       this.isLiked = this.comic.isLiked;
       await Database.insertHistory(this.comicId, this.title, this.comic.coverUrl, this.source, '', 0,
         this.comic.author);
@@ -177,6 +186,7 @@ export struct ComicDetailPage {
     this.chapters = comic.chapters;
     this.chapterSource.replaceAll(this.displayChapters());
     this.isFavorite = comic.isFavorite;
+    this.favoriteSynced = comic.favoriteSynced;
     this.isLiked = comic.isLiked;
   }
 
@@ -192,13 +202,14 @@ export struct ComicDetailPage {
       // 请求期间用户可能已经点了收藏/点赞：不能被迟到的详情响应覆盖
       const favAfter: boolean = this.isFavorite;
       const likeAfter: boolean = this.isLiked;
-      this.applyDetail(fresh);
       if (favAfter !== favBefore) {
-        this.isFavorite = favAfter;
+        fresh.isFavorite = favAfter;
       }
       if (likeAfter !== likeBefore) {
-        this.isLiked = likeAfter;
+        fresh.isLiked = likeAfter;
       }
+      fresh.favoriteSynced = true;
+      this.applyDetail(fresh);
       await this.applyRelated(fresh, true);
       await Database.insertHistory(this.comicId, this.title, fresh.coverUrl, this.source, '', 0,
         fresh.author);
@@ -287,6 +298,10 @@ export struct ComicDetailPage {
     try {
       await JmApi.favoriteComic(this.comicId, folder);
       this.isFavorite = folder !== null;
+      this.favoriteSynced = true;
+      this.comic.isFavorite = this.isFavorite;
+      this.comic.favoriteSynced = true;
+      await DetailCache.updateFavoriteFlag(this.comicId, this.source, this.isFavorite);
       this.showSheet = false;
       this.showFavResult(folder !== null ? Translations.t('favorite_added') : Translations.t('favorite_removed'), false, null);
     } catch (e) {
@@ -295,6 +310,23 @@ export struct ComicDetailPage {
     }
     this.favOperating = false;
     this.favPicking = false;
+  }
+
+  /** 联网补验收藏状态（旧详情缓存迁移后首次打开，且离线优先跳过整页刷新时使用） */
+  private async syncFavoriteState(): Promise<void> {
+    const favBefore: boolean = this.isFavorite;
+    try {
+      const fresh: Comic = await JmApi.getComicInfo(this.comicId);
+      if (this.isFavorite === favBefore) {
+        this.isFavorite = fresh.isFavorite;
+        this.favoriteSynced = true;
+        this.comic.isFavorite = fresh.isFavorite;
+        this.comic.favoriteSynced = true;
+      }
+      await DetailCache.updateFavoriteFlag(this.comicId, this.source, this.isFavorite);
+    } catch (e) {
+      Logger.debug(TAG, `syncFavoriteState failed: ${Logger.describe(e)}`);
+    }
   }
 
   /** 收藏结果弹窗：成功单确认；失败带「重试」（retryFolder 记录重试所需的目标收藏夹，null=取消操作） */

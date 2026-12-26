@@ -28,7 +28,7 @@ const SQL_CREATE_COMIC_CACHE = `CREATE TABLE IF NOT EXISTS comic_cache (
   categoriesJson TEXT DEFAULT '', likes INTEGER DEFAULT 0, commentCount INTEGER DEFAULT 0,
   chaptersJson TEXT DEFAULT '', commentsJson TEXT DEFAULT '',
   commentMaxPage INTEGER DEFAULT 1, updateTime INTEGER DEFAULT 0,
-  relatedJson TEXT DEFAULT '',
+  relatedJson TEXT DEFAULT '', isFavorite INTEGER DEFAULT 0,
   PRIMARY KEY(comicId, source))`;
 const SQL_CREATE_IMAGE_CACHE = `CREATE TABLE IF NOT EXISTS image_cache (
   key TEXT PRIMARY KEY, url TEXT NOT NULL, comicId TEXT DEFAULT '',
@@ -65,6 +65,7 @@ export class Database {
       await Database.store.executeSql(SQL_CREATE_DOWNLOAD_CHAPTERS);
       await Database.store.executeSql(SQL_CREATE_COMIC_CACHE);
       await Database.migrateComicCacheRelated();
+      await Database.migrateComicCacheFavorite();
       await Database.migrateHistoryAuthor();
       await Database.store.executeSql(SQL_CREATE_IMAGE_CACHE);
       for (let i: number = 0; i < SQL_CREATE_INDEXES.length; i++) {
@@ -460,6 +461,43 @@ export class Database {
     }
   }
 
+  /** comic_cache 增列收藏状态（幂等）：旧行默认 -1=未知，详情打开时联网补验后写回 0/1 */
+  private static async migrateComicCacheFavorite(): Promise<void> {
+    if (!Database.store) return;
+    try {
+      await Database.store.executeSql(
+        `ALTER TABLE comic_cache ADD COLUMN isFavorite INTEGER DEFAULT -1`);
+    } catch (e) {
+      // 列已存在（新库自带默认 0）或驱动不支持 ALTER，下方统一探测
+    }
+    try {
+      const rs = await Database.store.querySql(`SELECT isFavorite FROM comic_cache LIMIT 1`);
+      rs.close();
+      return;
+    } catch (e) {
+      Logger.warn(TAG, `isFavorite missing after alter, recreate table: ${Logger.describe(e)}`);
+    }
+    try {
+      await Database.store.executeSql(
+        `CREATE TABLE comic_cache_new (comicId TEXT NOT NULL, source TEXT NOT NULL, title TEXT DEFAULT '',` +
+        ` coverUrl TEXT DEFAULT '', description TEXT DEFAULT '', author TEXT DEFAULT '',` +
+        ` categoriesJson TEXT DEFAULT '', likes INTEGER DEFAULT 0, commentCount INTEGER DEFAULT 0,` +
+        ` chaptersJson TEXT DEFAULT '', commentsJson TEXT DEFAULT '',` +
+        ` commentMaxPage INTEGER DEFAULT 1, updateTime INTEGER DEFAULT 0, relatedJson TEXT DEFAULT '',` +
+        ` isFavorite INTEGER DEFAULT -1, PRIMARY KEY(comicId, source))`);
+      await Database.store.executeSql(
+        `INSERT INTO comic_cache_new (comicId, source, title, coverUrl, description, author,` +
+        ` categoriesJson, likes, commentCount, chaptersJson, commentsJson, commentMaxPage, updateTime, relatedJson)` +
+        ` SELECT comicId, source, title, coverUrl, description, author, categoriesJson, likes,` +
+        ` commentCount, chaptersJson, commentsJson, commentMaxPage, updateTime, relatedJson FROM comic_cache`);
+      await Database.store.executeSql(`DROP TABLE comic_cache`);
+      await Database.store.executeSql(`ALTER TABLE comic_cache_new RENAME TO comic_cache`);
+      Logger.info(TAG, 'comic_cache recreated with isFavorite');
+    } catch (e) {
+      Logger.error(TAG, `comic_cache favorite recreate failed: ${Logger.describe(e)}`);
+    }
+  }
+
   /** history 增列迁移（幂等）：ALTER 补 author 列 → 探测列真实存在 → 缺失则带数据重建表兜底（防 queryHistory 选列失败清空历史） */
   private static async migrateHistoryAuthor(): Promise<void> {
     if (!Database.store) return;
@@ -518,7 +556,7 @@ export class Database {
       'categoriesJson': row.categoriesJson, 'likes': row.likes,
       'commentCount': row.commentCount, 'chaptersJson': row.chaptersJson,
       'commentsJson': row.commentsJson, 'commentMaxPage': row.commentMaxPage,
-      'updateTime': Date.now()
+      'isFavorite': row.isFavorite, 'updateTime': Date.now()
     };
     if (withRelated) {
       bucket['relatedJson'] = row.relatedJson;
@@ -538,7 +576,7 @@ export class Database {
       predicates.equalTo('comicId', comicId).equalTo('source', source);
       const columns: string[] = ['comicId', 'source', 'title', 'coverUrl', 'description',
         'author', 'categoriesJson', 'likes', 'commentCount', 'chaptersJson', 'commentsJson',
-        'commentMaxPage', 'updateTime'];
+        'commentMaxPage', 'updateTime', 'isFavorite'];
       if (withRelated) {
         columns.push('relatedJson');
       }
@@ -559,6 +597,7 @@ export class Database {
           row.chaptersJson = resultSet.getString(resultSet.getColumnIndex('chaptersJson'));
           row.commentsJson = resultSet.getString(resultSet.getColumnIndex('commentsJson'));
           row.commentMaxPage = resultSet.getLong(resultSet.getColumnIndex('commentMaxPage'));
+          row.isFavorite = resultSet.getLong(resultSet.getColumnIndex('isFavorite'));
           if (withRelated) {
             row.relatedJson = resultSet.getString(resultSet.getColumnIndex('relatedJson'));
           }
@@ -840,6 +879,8 @@ export class ComicCacheRow {
   commentsJson: string = '';
   commentMaxPage: number = 1;
   relatedJson: string = '';
+  /** 1=已收藏 0=未收藏 -1=旧缓存未知 */
+  isFavorite: number = -1;
   updateTime: number = 0;
 }
 

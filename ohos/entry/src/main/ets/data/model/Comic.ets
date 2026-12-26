@@ -13,6 +13,8 @@ export class Comic {
   likes: number = 0;
   comments: number = 0;
   isFavorite: boolean = false;
+  /** 收藏状态是否已从服务端确认/本地操作同步；旧详情缓存迁移时为 false */
+  favoriteSynced: boolean = false;
   isLiked: boolean = false;
   source: string = '';
   page: number = 0;

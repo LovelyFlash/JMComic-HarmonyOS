@@ -741,6 +741,7 @@ export class JmApi {
     // /album 的 liked 字段不可靠（实测已赞仍返回 false），与本地点赞记录合并
     comic.isLiked = JmApi.isTruthy(data['liked']) || await JmApi.isLikedLocal(id);
     comic.isFavorite = JmApi.isTruthy(data['is_favorite']);
+    comic.favoriteSynced = true;
     comic.coverUrl = `${JmApi.imgHost}/media/albums/${id}_3x4.jpg`;
 
     const tags: string[] = JmApi.toStringArray(data['tags']);

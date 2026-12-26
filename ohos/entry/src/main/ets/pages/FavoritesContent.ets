@@ -14,6 +14,7 @@ import { ArrayDataSource } from '../common/ArrayDataSource';
 import { ListCache, CachedComicPage } from '../data/cache/ListCache';
 import { uiMaterial } from '@kit.ArkUI';
 import { PageTitle } from '../components/PageTitle';
+import { DetailCache } from '../data/cache/DetailCache';
 
 @Component
 export struct FavoritesContent {
@@ -36,6 +37,10 @@ export struct FavoritesContent {
   @State newFolderName: string = ''
   /** 已加载漫画 id 集合：防服务器分页数据重叠/超页返回导致内容重复 */
   private cloudLoadedIds: Set<string> = new Set<string>()
+  /** 正在取消收藏的漫画 id，防止重复提交 */
+  private unfavoriteBusy: Set<string> = new Set<string>()
+  /** 上次拉取收藏列表时间：页面重新可见时静默刷新，节流避免刚进入时重复请求 */
+  private lastVisibleRefresh: number = 0
   @StorageProp('jmAccountChanged') @Watch('onAccountChanged') jmAccountChanged: number = 0
 
   onDiscover: () => void = () => {}
@@ -147,6 +152,7 @@ export struct FavoritesContent {
   }
 
   private async loadFolders(): Promise<void> {
+    this.lastVisibleRefresh = Date.now();
     try {
       const fresh: JmFolder[] = await JmApi.getFolders();
       this.folders = fresh;
@@ -351,6 +357,57 @@ export struct FavoritesContent {
     }
   }
 
+  private confirmUnfavorite(comic: Comic): void {
+    if (this.unfavoriteBusy.has(comic.id)) {
+      return;
+    }
+    this.getUIContext().showAlertDialog({
+      title: Translations.t('unfavorite'),
+      message: `${Translations.t('unfavorite_confirm_prefix')}${comic.title}${Translations.t('unfavorite_confirm_suffix')}`,
+      primaryButton: {
+        value: Translations.t('cancel'),
+        action: () => {
+        }
+      },
+      secondaryButton: {
+        value: Translations.t('confirm'),
+        fontColor: $r('app.color.danger'),
+        action: () => {
+          void this.unfavoriteComic(comic);
+        }
+      }
+    });
+  }
+
+  private async unfavoriteComic(comic: Comic): Promise<void> {
+    if (this.unfavoriteBusy.has(comic.id)) {
+      return;
+    }
+    this.unfavoriteBusy.add(comic.id);
+    try {
+      await JmApi.favoriteComic(comic.id, null);
+      const items: Comic[] = this.cloudDataSource.getAllData();
+      for (let i = 0; i < items.length; i++) {
+        if (items[i].id === comic.id) {
+          this.cloudDataSource.deleteData(i);
+          break;
+        }
+      }
+      this.cloudLoadedIds.delete(comic.id);
+      const folderIds: string[] = [];
+      for (let i = 0; i < this.folders.length; i++) {
+        folderIds.push(this.folders[i].id);
+      }
+      await ListCache.removeComicFromFolderCaches(this.cacheUserId(), comic.id, folderIds);
+      const source: string = comic.source.length > 0 ? comic.source : 'jm';
+      await DetailCache.updateFavoriteFlag(comic.id, source, false);
+      ToastUtil.show(Translations.t('favorite_removed'), 1500);
+    } catch (e) {
+      ToastUtil.fail(e);
+    }
+    this.unfavoriteBusy.delete(comic.id);
+  }
+
   private async createFolder(): Promise<void> {
     const name: string = this.newFolderName.trim();
     if (name.length === 0) {
@@ -438,10 +495,15 @@ export struct FavoritesContent {
           ComicRow({
             comicId: comic.id, coverUrl: comic.coverUrl, title: comic.title, author: comic.author,
             pageNumber: this.readPages.get(comic.id) ?? 0,
-            onOpen: () => { NavUtil.openJmComic(comic.id, comic.title); }
+            showUnfavorite: true,
+            onOpen: () => { NavUtil.openJmComic(comic.id, comic.title); },
+            onUnfavorite: () => { this.confirmUnfavorite(comic); }
           })
         }
         .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
+        .gesture(LongPressGesture().onAction(() => {
+          this.confirmUnfavorite(comic);
+        }))
         .id('favComic' + comic.id)
       }, (comic: Comic) => comic.id)
 
@@ -600,6 +662,10 @@ export struct FavoritesContent {
     .onVisibleAreaChange([0], (_visible: boolean, ratio: number) => {
       if (ratio > 0 && JmApi.isLoggedIn()) {
         this.refreshPositions();
+        // 从详情页收藏/取消收藏或切换回收藏页时静默刷新，避免继续展示旧缓存
+        if (Date.now() - this.lastVisibleRefresh > 800) {
+          void this.loadFolders();
+        }
       }
     })
     .hideBackButton(true)
