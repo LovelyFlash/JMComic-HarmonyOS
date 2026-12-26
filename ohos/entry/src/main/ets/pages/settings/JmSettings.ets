@@ -1,5 +1,7 @@
+import { NativeMaterial } from '../../ui/material/NativeMaterial';
 // pages/settings/JmSettings.ets - JM 设置（域名/图片分流/版本号/签到/收藏排序）- NavDestination
 // 主干为 List + ListItemGroup（分组 + 粘性标题 + 组内分割线）
+import { ThemePalette } from '../../ui/theme/ThemePalette';
 import { Translations } from '../../common/Translations';
 import { ApiConstants, DEFAULT_THEME_COLOR, SettingsKeys } from '../../common/Constants';
 import { ToastUtil } from '../../common/ToastUtil';
@@ -15,6 +17,7 @@ import { SettingInfoItem } from '../../components/SettingInfoItem';
 import { SettingCorner } from '../../components/SettingCommon';
 import { TitlePosition } from '@kit.ArkUI';
 import { TitleSize } from '@kit.UIDesignKit';
+import { PageTitle } from '../../components/PageTitle';
 
 const TAG = 'JmSettings';
 
@@ -38,8 +41,8 @@ export struct JmSettings {
   @State autoCheckin: boolean = false
   @State favoriteOrder: number = 0
   @State checkingIn: boolean = false
-  @StorageProp('bottomAvoidHeight') bottomAvoid: number = 0
   @StorageProp('themeColor') themeColor: string = DEFAULT_THEME_COLOR
+  @StorageProp('topAvoidHeight') topAvoid: number = 0
   @StorageProp('imgSpeedChanged') @Watch('onImgSpeedChanged') imgSpeedChanged: number = 0
 
   aboutToAppear(): void {
@@ -138,13 +141,14 @@ export struct JmSettings {
       title: Translations.t('jm_domain_update'),
       message: `${resultLabel}\n\n${lines.join('\n')}`,
       primaryButton: {
+        fontColor: ThemePalette.dialog(this.themeColor),
         value: Translations.t('cancel'),
         action: () => {
         }
       },
       secondaryButton: {
         value: Translations.t('confirm'),
-        fontColor: this.themeColor,
+        fontColor: ThemePalette.dialog(this.themeColor),
         action: () => {
           this.applyDomainUpdate(proposal);
         }
@@ -272,7 +276,7 @@ export struct JmSettings {
       .width('100%')
       .padding({ left: 4, top: 16, bottom: 8 })
       .backgroundColor($r('app.color.bg_page'))
-    .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
+
   }
 
   private imgLineLabels(): string[] {
@@ -282,6 +286,11 @@ export struct JmSettings {
       `${Translations.t('shunt')} 3`,
       `${Translations.t('shunt')} 4`
     ];
+  }
+
+  @Builder
+  pageTitle() {
+    PageTitle({ title: this.title, topAvoid: this.topAvoid })
   }
 
   build() {
@@ -298,7 +307,7 @@ export struct JmSettings {
               this.setAutoSelectDomain(value);
             }
           })
-          .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
+
           ForEach(this.domains, (domain: string, index: number) => {
             SettingCheckItem({
               title: this.stripProtocol(domain),
@@ -311,7 +320,7 @@ export struct JmSettings {
                 }
               }
             })
-            .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
+
           }, (domain: string) => domain)
           SettingInfoItem({
             label: Translations.t('current_domain'),
@@ -319,7 +328,7 @@ export struct JmSettings {
             primary: true,
             itemId: 'infoRow' + Translations.t('current_domain')
           })
-          .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
+
           SettingItem({
             corner: SettingCorner.LAST,
             icon: $r('sys.symbol.gearshape'),
@@ -328,9 +337,10 @@ export struct JmSettings {
               this.updateDomains();
             }
           })
-          .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
+
         }
-        .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
+        .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
+
         .divider({ strokeWidth: 0.5, color: $r('app.color.divider')})
 
         ListItemGroup({ header: this.groupHeader(Translations.t('image_line')) }) {
@@ -343,7 +353,7 @@ export struct JmSettings {
               this.setAutoImgLine(value);
             }
           })
-          .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
+
           SettingSelect({
             corner: SettingCorner.MIDDLE,
             icon: $r('sys.symbol.camera'),
@@ -355,13 +365,13 @@ export struct JmSettings {
               this.selectImgLine(index);
             }
           })
-          .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
+
           SettingInfoItem({
             label: Translations.t('img_latency'),
             value: this.imgLatencyLabel(),
             itemId: 'infoRow' + Translations.t('img_latency')
           })
-          .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
+
           SettingItem({
             corner: SettingCorner.LAST,
             icon: $r('sys.symbol.timer'),
@@ -371,9 +381,10 @@ export struct JmSettings {
               this.runSpeedTest();
             }
           })
-          .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
+
         }
-        .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
+        .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
+
         .divider({ strokeWidth: 0.5, color: $r('app.color.divider')})
 
         ListItemGroup({ header: this.groupHeader(Translations.t('app_version')) }) {
@@ -383,7 +394,7 @@ export struct JmSettings {
             corner: SettingCorner.FIRST,
             itemId: 'infoRow' + Translations.t('app_version')
           })
-          .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
+
           SettingItem({
             corner: SettingCorner.LAST,
             icon: $r('sys.symbol.timer'),
@@ -392,9 +403,10 @@ export struct JmSettings {
               this.updateVersion();
             }
           })
-          .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
+
         }
-        .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
+        .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
+
         .divider({ strokeWidth: 0.5, color: $r('app.color.divider')})
 
         ListItemGroup({ header: this.groupHeader(Translations.t('check_in')) }) {
@@ -407,7 +419,7 @@ export struct JmSettings {
               this.setAutoCheckin(value);
             }
           })
-          .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
+
           SettingItem({
             corner: SettingCorner.LAST,
             icon: $r('sys.symbol.checkmark'),
@@ -416,9 +428,10 @@ export struct JmSettings {
               this.doCheckIn();
             }
           })
-          .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
+
         }
-        .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
+        .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
+
         .divider({ strokeWidth: 0.5, color: $r('app.color.divider')})
 
         ListItemGroup({ header: this.groupHeader(Translations.t('favorite_order')) }) {
@@ -432,25 +445,29 @@ export struct JmSettings {
               this.setFavoriteOrder(index);
             }
           })
-          .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
+
         }
-        .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
+        .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
+
       }
+      .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
       .scrollBar(BarState.Off)
-      .contentStartOffset(56)
+      .contentStartOffset(this.topAvoid + 56)
+      .contentEndOffset(32)
       .edgeEffect(EdgeEffect.Spring)
       .width('100%')
       .height('100%')
-      .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
       .padding({ left: 16, right: 16})
     }
-    .title(this.title, {
+    .title({ builder: this.pageTitle(), height: this.topAvoid * 2 + 56 }, {
       barStyle: BarStyle.STACK,
       scrollEffectOptions: {
-        scrollEffectType: ScrollEffectType.GRADUAL_BLUR }
-    })   // 标题文本 + 返回按钮
+        scrollEffectType: ScrollEffectType.GRADUAL_BLUR
+      },
+      systemMaterial: NativeMaterial.title(true)
+    })
     .backgroundColor($r('app.color.bg_page'))
-    .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
+    .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
     .id('jmSettingsPage')
   }
 }

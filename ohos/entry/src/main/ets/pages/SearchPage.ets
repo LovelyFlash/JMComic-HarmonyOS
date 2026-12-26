@@ -1,12 +1,18 @@
-// pages/SearchPage.ets - 搜索页（禁漫 JM-only + 7 种排序 + maxPage 分页）- NavDestination
+import { LengthMetrics } from '@kit.ArkUI';
+import { NativeMaterial } from '../ui/material/NativeMaterial';
+import { SearchTitle, SEARCH_TITLE_EDGE_MARGIN } from '../components/SearchTitle';
+// pages/SearchPage.ets - 搜索页（禁漫 JM-only + 7 种排序 + 按查询快照分页）- NavDestination
+import { DEFAULT_THEME_COLOR } from '../common/Constants';
+import { PageStateView } from '../components/feedback/PageStateView';
+import { ComicPagination, SearchQuery } from '../data/model/ComicPagination';
+import { LoadMoreFooter } from '../components/feedback/LoadMoreFooter';
+import { ComicRow } from '../components/comic/ComicRow';
 import { Translations } from '../common/Translations';
 import { NavUtil } from '../common/NavUtil';
-import { NetworkImage } from '../components/NetworkImage';
 import { Comic } from '../data/model/Comic';
 import { JmApi } from '../data/api/JmApi';
 import { Settings } from '../data/preferences/Settings';
 import { ArrayDataSource } from '../common/ArrayDataSource';
-import { DEFAULT_THEME_COLOR } from '../common/Constants';
 import { SearchBar } from '../components/SearchBar';
 
 class SortOption {
@@ -25,24 +31,26 @@ export function SearchPageBuilder(name: string, param: object) {
 
 @Component
 export struct SearchPage {
+  @StorageProp('themeColor') themeColor: string = DEFAULT_THEME_COLOR
+  @StorageProp('topAvoidHeight') topAvoid: number = 0
   pageParam: object | undefined = undefined;
-  @State title: string = Translations.t('search')
   @State keyword: string = ''
   /** LazyForEach 数据源必须固定实例；刷新只走 replaceAll/clearData/addAll */
   private dataSource: ArrayDataSource<Comic> = new ArrayDataSource<Comic>()
   @State itemCount: number = 0
   /** 请求世代号：新搜索/排序后，迟到的旧响应直接丢弃 */
   private requestSeq: number = 0
+  private submitted: SearchQuery = new SearchQuery('', 'mr')
   @State loading: boolean = false
+  @State appendFailed: boolean = false
   @State loadingMore: boolean = false
   @State error: string = ''
   @State currentPage: number = 1
-  @State maxPage: number = 1
+  @State hasMore: boolean = false
+  private pagination: ComicPagination = new ComicPagination()
   @State searched: boolean = false
   @State sort: string = 'mr'
   
-  @StorageProp('bottomAvoidHeight') bottomAvoid: number = 0
-  @StorageProp('themeColor') themeColor: string = DEFAULT_THEME_COLOR
 
   private makeSorts(): SortOption[] {
     const list: SortOption[] = [];
@@ -119,24 +127,26 @@ export struct SearchPage {
     await Settings.putString('searchHistory', filtered.join('|'));
   }
 
-  async doSearch(): Promise<void> {
-    if (this.keyword.length === 0) {
+  async doSearch(query: SearchQuery = new SearchQuery(this.keyword, this.sort)): Promise<void> {
+    if (query.keyword.length === 0) {
       return;
     }
+    this.submitted = query;
+    this.appendFailed = false;
+    this.hasMore = false;
     const seq: number = ++this.requestSeq;
     this.loading = true;
     this.loadingMore = false;
     this.error = '';
-    this.title = Translations.t('search_results');
     this.dataSource.clearData();
     this.itemCount = 0;
     this.currentPage = 1;
     this.searched = true;
-    this.saveHistory(this.keyword);
+    this.saveHistory(query.keyword);
     // 纯数字关键词按漫画 ID 处理：命中直接进入详情页，未命中回退为关键词搜索
-    if (/^\d+$/.test(this.keyword)) {
+    if (/^\d+$/.test(query.keyword)) {
       try {
-        const comic: Comic = await JmApi.getComicInfo(this.keyword);
+        const comic: Comic = await JmApi.getComicInfo(query.keyword);
         if (seq !== this.requestSeq) {
           return;
         }
@@ -153,6 +163,9 @@ export struct SearchPage {
       }
     }
     try {
+      if (seq !== this.requestSeq) {
+        return;
+      }
       await this.loadPage(1, true, seq);
     } catch (e) {
       if (seq === this.requestSeq) {
@@ -165,31 +178,33 @@ export struct SearchPage {
   }
 
   async loadPage(page: number, replace: boolean, seq: number): Promise<void> {
-    const result = await JmApi.search(this.keyword, page, this.sort);
+    const result = await JmApi.search(this.submitted.keyword, page, this.submitted.sort);
     if (seq !== this.requestSeq) {
       return;
     }
-    this.maxPage = result.maxPage > 0 ? result.maxPage : page;
+    const fresh: Comic[] = this.pagination.accept(result.comics, result.total, replace);
+    this.hasMore = this.pagination.hasMore;
     this.currentPage = page;
     if (replace) {
-      this.dataSource.replaceAll(result.comics);
-      this.itemCount = result.comics.length;
+      this.dataSource.replaceAll(fresh);
+      this.itemCount = fresh.length;
     } else {
-      this.dataSource.addAll(result.comics);
-      this.itemCount += result.comics.length;
+      this.dataSource.addAll(fresh);
+      this.itemCount += fresh.length;
     }
   }
 
   async loadMore(): Promise<void> {
     if (this.loadingMore || this.loading) return;
-    if (this.currentPage >= this.maxPage) return;
+    if (!this.hasMore) return;
     const seq: number = this.requestSeq;
+    this.appendFailed = false;
     this.loadingMore = true;
     try {
       await this.loadPage(this.currentPage + 1, false, seq);
     } catch (e) {
       if (seq === this.requestSeq) {
-        this.error = String(e);
+        this.appendFailed = true;
       }
     }
     if (seq === this.requestSeq) {
@@ -200,89 +215,78 @@ export struct SearchPage {
   @Builder
   results() {
     if (this.loading) {
-      Column({ space: 8 }) {
-        LoadingProgress().width(48).height(48)
-      }
-      .layoutWeight(1).justifyContent(FlexAlign.Center)
+      PageStateView({ busy: true }).layoutWeight(1)
     } else if (this.error.length > 0) {
-      Column({ space: 12 }) {
-        Text(this.error).fontSize(14).fontColor($r('app.color.danger'))
-        Button(Translations.t('retry'))
-          .fontSize(14)
-          .backgroundColor(this.themeColor)
-          .fontColor($r('app.color.text_on_brand'))
-          .onClick(() => { this.doSearch(); })
-      }
-      .layoutWeight(1).justifyContent(FlexAlign.Center)
-      .id('resultsError')
+      PageStateView({
+        errorText: this.error,
+        onRetry: () => { void this.doSearch(this.submitted); }
+      }).layoutWeight(1).id('resultsError')
     } else if (!this.searched) {
-      Column({ space: 8 }) {
-        Text(Translations.t('search_hint'))
-          .fontSize(14).fontColor($r('app.color.text_secondary'))
-      }
-      .layoutWeight(1).justifyContent(FlexAlign.Center)
-      .id('resultsHint')
+      PageStateView({ hint: Translations.t('search_hint') }).layoutWeight(1).id('resultsHint')
     } else if (this.itemCount === 0) {
-      Column({ space: 8 }) {
-        Text(Translations.t('no_data'))
-          .fontSize(14).fontColor($r('app.color.text_secondary'))
-      }
-      .layoutWeight(1).justifyContent(FlexAlign.Center)
-      .id('resultsEmpty')
+      PageStateView().layoutWeight(1).id('resultsEmpty')
     } else {
       List({ space: 1 }) {
         LazyForEach(this.dataSource, (comic: Comic) => {
           ListItem() {
-            Row({ space: 12 }) {
-              NetworkImage({ url: comic.coverUrl, comicId: comic.id, imgWidth: 80, imgHeight: 110, imgBorderRadius: 6 })
-              Column({ space: 6 }) {
-                Text(comic.title)
-                  .fontSize(15).fontWeight(FontWeight.Medium)
-                  .fontColor($r('app.color.text_primary'))
-                  .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
-                  .width('100%')
-                if (comic.author.length > 0) {
-                  Text(comic.author)
-                    .fontSize(12).fontColor($r('app.color.text_secondary'))
-                    .maxLines(1)
-                }
-              }
-              .layoutWeight(1).alignItems(HorizontalAlign.Start)
-            }
-            .width('100%').padding(12)
-            .onClick(() => {
-              const param: Record<string, Object> = {
-                'comicId': comic.id, 'title': comic.title, 'source': 'jm'
-              };
-              NavUtil.push('comicDetail', param);
+            ComicRow({
+              comicId: comic.id, coverUrl: comic.coverUrl, title: comic.title, author: comic.author,
+              onOpen: () => { NavUtil.openJmComic(comic.id, comic.title); }
             })
           }
+          .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
           .id('searchComic' + comic.id)
         }, (comic: Comic) => comic.id)
 
         ListItem() {
-          if (this.loadingMore) {
-            Column({ space: 8 }) {
-              LoadingProgress().width(32).height(32)
-            }
-            .width('100%').height(48).justifyContent(FlexAlign.Center)
-          } else if (this.currentPage < this.maxPage) {
-            Text(Translations.t('load_more'))
-              .fontSize(13)
-              .fontColor(this.themeColor)
-              .width('100%').height(48)
-              .textAlign(TextAlign.Center)
-              .onClick(() => { this.loadMore(); })
-          }
+          LoadMoreFooter({
+            busy: this.loadingMore, hasMore: this.hasMore, failed: this.appendFailed,
+            onLoad: () => { void this.loadMore(); }
+          })
         }
+        .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
       }
+      .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
       .layoutWeight(1)
+      .contentStartOffset(this.topAvoid + 56)
+      .contentEndOffset(32)
       .divider({ strokeWidth: 0.5, color: $r('app.color.divider') })
       .edgeEffect(EdgeEffect.Spring)
-      .onReachEnd(() => { this.loadMore(); })
+      .onReachEnd(() => { if (!this.appendFailed) { void this.loadMore(); } })
       .id('resultsList')
-      .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM])
-      .padding({ bottom: this.bottomAvoid })
+
+    }
+  }
+
+  @Builder
+  searchTitle() {
+    SearchTitle({ topAvoid: this.topAvoid }) {
+      SearchBar({
+        editable: true,
+        inTitleBar: true,
+        text: this.keyword,
+        placeholder: Translations.t('search_hint'),
+        showClear: this.keyword.length > 0,
+        itemId: 'searchInput',
+        showSortSelect: true,
+        sortOptions: this.sortOptions(),
+        sortIndex: this.sortIndex(),
+        sortLabel: this.currentSortLabel(),
+        onSortSelect: (index: number) => { this.selectSort(index); },
+        onTextChange: (value: string) => { this.keyword = value; },
+        onSubmit: () => { this.doSearch(); },
+        onClear: () => {
+          this.requestSeq++;
+          this.hasMore = false;
+          this.appendFailed = false;
+          this.loading = false;
+          this.loadingMore = false;
+          this.keyword = '';
+          this.dataSource.clearData();
+          this.itemCount = 0;
+          this.searched = false;
+        }
+      })
     }
   }
 
@@ -290,44 +294,25 @@ export struct SearchPage {
     NavDestination() {
       
         Column({ space: 0 }) {
-          Column() {
-            SearchBar({
-              editable: true,
-              text: this.keyword,
-              placeholder: Translations.t('search_hint'),
-              showClear: this.keyword.length > 0,
-              itemId: 'searchInput',
-              showSortSelect: true,
-              sortOptions: this.sortOptions(),
-              sortIndex: this.sortIndex(),
-              sortLabel: this.currentSortLabel(),
-              onSortSelect: (index: number) => { this.selectSort(index); },
-              onTextChange: (value: string) => { this.keyword = value; },
-              onSubmit: () => { this.doSearch(); },
-              onClear: () => {
-                this.requestSeq++;
-                this.loading = false;
-                this.loadingMore = false;
-                this.keyword = '';
-                this.title = Translations.t('search');
-                this.dataSource.clearData();
-                this.itemCount = 0;
-                this.searched = false;
-              }
-            })
-          }
-          .width('100%')
-          .padding({ left: 16, right: 16, bottom: 8 })
           this.results()
         }
         .width('100%').height('100%')
-        .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
+
       
     }
-    .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
-    .title(this.title, { backgroundColor: Color.Transparent })
-    .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
+
+    .title({ builder: this.searchTitle(), height: this.topAvoid * 2 + 56 }, {
+      barStyle: BarStyle.STACK,
+      scrollEffectOptions: {
+        scrollEffectType: ScrollEffectType.GRADUAL_BLUR
+      },
+      backgroundColor: Color.Transparent,
+      systemMaterial: NativeMaterial.title(true),
+      paddingStart: LengthMetrics.vp(SEARCH_TITLE_EDGE_MARGIN)
+    })
+    .hideBackButton(false)
     .hideTitleBar(false)
     .backgroundColor($r('app.color.bg_page'))
+    .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
   }
 }

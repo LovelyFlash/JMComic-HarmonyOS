@@ -1,11 +1,11 @@
-// components/ReaderImageCache.ets - 阅读器图片缓存、加载队列与 LRU（从 ReaderImage 拆出）
+// data/cache/ReaderImageCache.ets - 阅读器图片缓存、加载队列与 LRU（从 ReaderImage 拆出）
 import { image } from '@kit.ImageKit';
-import { Network } from '../common/Network';
-import { JmImage } from '../common/JmImage';
-import { ImgLineSpeedTest } from '../data/api/ImgLineSpeedTest';
-import { DownloadManager } from '../data/download/DownloadManager';
-import { ImageCache, ImageCacheKind } from '../data/cache/ImageCache';
-import { Logger } from '../common/Logger';
+import { Network } from '../../common/Network';
+import { JmImage } from '../../common/JmImage';
+import { ImgLineSpeedTest } from '../api/ImgLineSpeedTest';
+import { DownloadManager } from '../download/DownloadManager';
+import { ImageCache, ImageCacheKind } from './ImageCache';
+import { Logger } from '../../common/Logger';
 
 const TAG = 'ReaderImage';
 

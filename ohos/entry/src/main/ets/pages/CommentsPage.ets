@@ -1,4 +1,7 @@
+import { NativeMaterial } from '../ui/material/NativeMaterial';
 // pages/CommentsPage.ets - 评论页（禁漫网络评论，已下载漫画支持本地缓存秒开）- NavDestination
+import { ThemePalette } from '../ui/theme/ThemePalette';
+import { LoadMoreFooter } from '../components/feedback/LoadMoreFooter';
 import { Translations } from '../common/Translations';
 import { ToastUtil } from '../common/ToastUtil';
 import { JmApi, JmComment, JmCommentPage } from '../data/api/JmApi';
@@ -7,6 +10,7 @@ import { Settings } from '../data/preferences/Settings';
 import { SettingsKeys } from '../common/Constants';
 import { ArrayDataSource } from '../common/ArrayDataSource';
 import { DEFAULT_THEME_COLOR } from '../common/Constants';
+import { PageTitle } from '../components/PageTitle';
 
 @Builder
 export function CommentsPageBuilder(name: string, param: object) {
@@ -23,14 +27,16 @@ export struct CommentsPage {
   @State itemCount: number = 0
   @State inputText: string = ''
   @State loading: boolean = true
+  @State appendFailed: boolean = false
   @State loadingMore: boolean = false
   @State error: string = ''
   @State currentPage: number = 1
   @State maxPage: number = 1
   @State sending: boolean = false
   
-  @StorageProp('bottomAvoidHeight') bottomAvoid: number = 0
   @StorageProp('themeColor') themeColor: string = DEFAULT_THEME_COLOR
+  @StorageProp('topAvoidHeight') topAvoid: number = 0
+  @StorageProp('bottomAvoidHeight') bottomAvoid: number = 0
 
   aboutToAppear(): void {
     if (this.pageParam !== undefined && this.pageParam !== null) {
@@ -48,6 +54,7 @@ export struct CommentsPage {
    * - 无缓存 → 走网络（原逻辑）；联网失败且已有缓存内容时静默保留，不清空
    */
   async loadPage(page: number, replace: boolean): Promise<void> {
+    this.appendFailed = false;
     let fromCache: boolean = false;
     const cached: JmCommentPage | null = await DetailCache.loadCommentsPage(this.comicId, 'jm', page);
     if (cached !== null) {
@@ -77,7 +84,11 @@ export struct CommentsPage {
     }
     try {
       const result: JmCommentPage = await JmApi.getComments(this.comicId, page);
-      this.maxPage = result.maxPage > 0 ? result.maxPage : 1;
+      if (replace) {
+        this.maxPage = Math.max(1, result.maxPage);
+      } else if (result.comments.length === 0) {
+        this.maxPage = page;
+      }
       this.currentPage = page;
       if (replace) {
         this.dataSource.replaceAll(result.comments);
@@ -93,6 +104,9 @@ export struct CommentsPage {
         this.dataSource.clearData();
         this.itemCount = 0;
       }
+      if (!replace) {
+        this.appendFailed = true;
+      }
       // 已有缓存兜底（fromCache）→ 静默保留缓存内容
     }
     if (replace) {
@@ -103,11 +117,12 @@ export struct CommentsPage {
   async loadMore(): Promise<void> {
     if (this.loadingMore || this.loading) return;
     if (this.currentPage >= this.maxPage) return;
+    this.appendFailed = false;
     this.loadingMore = true;
     try {
       await this.loadPage(this.currentPage + 1, false);
     } catch (e) {
-      // 忽略加载更多错误
+      this.appendFailed = true;
     }
     this.loadingMore = false;
   }
@@ -150,7 +165,7 @@ export struct CommentsPage {
       Column() {
         SymbolGlyph($r('sys.symbol.person'))
           .fontSize(size * 0.6)
-          .fontColor([this.themeColor])
+          .fontColor([ThemePalette.icon(this.themeColor)])
       }
       .width(size).height(size)
       .justifyContent(FlexAlign.Center)
@@ -224,6 +239,14 @@ export struct CommentsPage {
     .id('commentItem' + comment.id)
   }
 
+  @Builder
+  pageTitle() {
+    PageTitle({
+      title: this.title.length > 0 ? this.title : Translations.t('comments'),
+      topAvoid: this.topAvoid
+    })
+  }
+
   build() {
     NavDestination() {
       
@@ -238,8 +261,7 @@ export struct CommentsPage {
               Text(this.error).fontSize(14).fontColor($r('app.color.danger'))
               Button(Translations.t('retry'))
                 .fontSize(14)
-                .backgroundColor(this.themeColor)
-                .fontColor($r('app.color.text_on_brand'))
+                .buttonStyle(ButtonStyleMode.EMPHASIZED)
                 .onClick(() => { this.loadPage(1, true); })
             }
             .layoutWeight(1).justifyContent(FlexAlign.Center)
@@ -247,7 +269,7 @@ export struct CommentsPage {
             Column({ space: 12 }) {
               SymbolGlyph($r('sys.symbol.message'))
                 .fontSize(44)
-                .fontColor([$r('app.color.text_tertiary')])
+                .fontColor([ThemePalette.icon(this.themeColor)])
               Text(Translations.t('comment_empty'))
                 .fontSize(14).fontColor($r('app.color.text_secondary'))
             }
@@ -258,30 +280,24 @@ export struct CommentsPage {
                 ListItem() {
                   this.commentItem(comment)
                 }
+                .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
               }, (comment: JmComment) => comment.id + comment.username)
 
               ListItem() {
-                if (this.loadingMore) {
-                  Column({ space: 8 }) {
-                    LoadingProgress().width(32).height(32)
-                  }
-                  .width('100%').height(48).justifyContent(FlexAlign.Center)
-                } else if (this.currentPage < this.maxPage) {
-                  Text(Translations.t('load_more'))
-                    .fontSize(13)
-                    .fontColor(this.themeColor)
-                    .width('100%').height(48)
-                    .textAlign(TextAlign.Center)
-                    .onClick(() => { this.loadMore(); })
-                }
+                LoadMoreFooter({
+                  busy: this.loadingMore, hasMore: this.currentPage < this.maxPage, failed: this.appendFailed,
+                  onLoad: () => { void this.loadMore(); }
+                })
               }
+              .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
             }
+            .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
             .layoutWeight(1)
+            .contentStartOffset(this.topAvoid + 56)
             .divider({ strokeWidth: 0.5, color: $r('app.color.divider') })
             .edgeEffect(EdgeEffect.Spring)
-            .onReachEnd(() => { this.loadMore(); })
-            .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM])
-            .padding({ bottom: this.bottomAvoid })
+            .onReachEnd(() => { if (!this.appendFailed) { void this.loadMore(); } })
+
           }
 
           Row({ space: 8 }) {
@@ -290,7 +306,6 @@ export struct CommentsPage {
               .fontSize(14)
               .fontColor($r('app.color.text_primary'))
               .placeholderColor($r('app.color.text_secondary'))
-              .caretColor(this.themeColor)
               .backgroundColor($r('app.color.bg_fill'))
               .borderRadius(20)
               .onChange((v: string) => {
@@ -298,25 +313,32 @@ export struct CommentsPage {
               })
             Button(this.sending ? '...' : Translations.t('send'))
               .height(40).fontSize(14)
-              .backgroundColor(this.themeColor)
-              .fontColor($r('app.color.text_on_brand'))
+              .buttonStyle(ButtonStyleMode.EMPHASIZED)
               .onClick(() => {
                 this.sendComment();
               })
           }
           .width('100%').padding({ left: 12, right: 12, top: 12, bottom: this.bottomAvoid + 12 })
           .backgroundColor($r('app.color.bg_page'))
-          .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM])
+
         }
+        .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
         .width('100%').height('100%')
-        .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
+
       
     }
-    .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
-    .title(this.title.length > 0 ? this.title : Translations.t('comments'),
-      { backgroundColor: Color.Transparent })
-    .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
+
+    .title({ builder: this.pageTitle(), height: this.topAvoid * 2 + 56 }, {
+      barStyle: BarStyle.STACK,
+      scrollEffectOptions: {
+        scrollEffectType: ScrollEffectType.GRADUAL_BLUR
+      },
+      backgroundColor: Color.Transparent,
+      systemMaterial: NativeMaterial.title(true)
+    })
+
     .hideTitleBar(false)
     .backgroundColor($r('app.color.bg_page'))
+    .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
   }
 }

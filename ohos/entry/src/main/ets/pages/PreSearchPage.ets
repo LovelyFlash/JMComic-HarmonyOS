@@ -1,3 +1,6 @@
+import { LengthMetrics } from '@kit.ArkUI';
+import { NativeMaterial } from '../ui/material/NativeMaterial';
+import { SearchTitle, SEARCH_TITLE_EDGE_MARGIN } from '../components/SearchTitle';
 // pages/PreSearchPage.ets - 搜索入口（历史 + 热词）- NavDestination
 import { Translations } from '../common/Translations';
 import { NavUtil } from '../common/NavUtil';
@@ -13,14 +16,13 @@ export function PreSearchPageBuilder(name: string, param: object) {
 
 @Component
 export struct PreSearchPage {
-  @State title: string = Translations.t('search')
+  @StorageProp('themeColor') themeColor: string = DEFAULT_THEME_COLOR
+  @StorageProp('topAvoidHeight') topAvoid: number = 0
   @State historyItems: string[] = []
   @State hotTags: string[] = []
   @State hotLoading: boolean = false
   @State inputText: string = ''
   
-  @StorageProp('bottomAvoidHeight') bottomAvoid: number = 0
-  @StorageProp('themeColor') themeColor: string = DEFAULT_THEME_COLOR
 
   aboutToAppear(): void {
     this.loadHistory();
@@ -42,6 +44,19 @@ export struct PreSearchPage {
     this.hotLoading = false;
   }
 
+  private confirmClearSearch(): void {
+    this.getUIContext().showAlertDialog({
+      title: Translations.t('search_history'),
+      message: Translations.t('clear_search_prompt'),
+      primaryButton: { value: Translations.t('cancel'), action: () => {} },
+      secondaryButton: {
+        value: Translations.t('clear_selection'),
+        fontColor: $r('app.color.danger'),
+        action: () => { this.clearHistory(); }
+      }
+    });
+  }
+
   private async clearHistory(): Promise<void> {
     await Settings.putString('searchHistory', '');
     this.historyItems = [];
@@ -52,26 +67,29 @@ export struct PreSearchPage {
     NavUtil.push('search', param);
   }
 
+  @Builder
+  searchTitle() {
+    SearchTitle({ topAvoid: this.topAvoid }) {
+      SearchBar({
+        editable: true,
+        inTitleBar: true,
+        text: this.inputText,
+        placeholder: Translations.t('search_hint'),
+        showClear: this.inputText.length > 0,
+        itemId: 'preSearchBar',
+        onTextChange: (value: string) => { this.inputText = value; },
+        onSubmit: () => {
+          if (this.inputText.length > 0) { this.gotoSearch(this.inputText); }
+        },
+        onClear: () => { this.inputText = ''; }
+      })
+    }
+  }
+
   build() {
     NavDestination() {
       
         Column({ space: 0 }) {
-          Column() {
-            SearchBar({
-              editable: true,
-              text: this.inputText,
-              placeholder: Translations.t('search_hint'),
-              showClear: this.inputText.length > 0,
-              itemId: 'preSearchBar',
-              onTextChange: (value: string) => { this.inputText = value; },
-              onSubmit: () => {
-                if (this.inputText.length > 0) { this.gotoSearch(this.inputText); }
-              },
-              onClear: () => { this.inputText = ''; }
-            })
-          }
-          .width('100%')
-          .padding({ left: 16, right: 16, top: 4, bottom: 16 })
 
           Scroll() {
             Column({ space: 20 }) {
@@ -85,8 +103,9 @@ export struct PreSearchPage {
                       .layoutWeight(1)
                     SymbolGlyph($r('sys.symbol.trash'))
                       .fontSize(18)
-                      .fontColor([$r('app.color.text_tertiary')])
-                      .onClick(() => { this.clearHistory(); })
+                      .fontColor([$r('app.color.danger')])
+                      .accessibilityText(Translations.t('clear_search_prompt'))
+                      .onClick(() => { this.confirmClearSearch(); })
                   }
                   .width('100%')
 
@@ -128,7 +147,7 @@ export struct PreSearchPage {
                     ForEach(this.hotTags.slice(0, 20), (tag: string) => {
                       Text(tag)
                         .fontSize(ChipTokens.FONT_SIZE)
-                        .fontColor(this.themeColor)
+                        .fontColor($r('app.color.text_secondary'))
                         .padding({
                           left: ChipTokens.PAD_H, right: ChipTokens.PAD_H,
                           top: ChipTokens.PAD_V, bottom: ChipTokens.PAD_V
@@ -148,21 +167,35 @@ export struct PreSearchPage {
                 }
               }
             }
+            .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
             .width('100%')
-            .padding({ left: 16, right: 16, bottom: this.bottomAvoid + 32 })
+            .padding({ left: 16, right: 16 })
           }
+          .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
+          .contentStartOffset(this.topAvoid * 2 + 56)
+          .contentEndOffset(32)
           .layoutWeight(1)
           .align(Alignment.Top)
-          .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM])
+
         }
+        .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
         .width('100%').height('100%')
-        .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
+
       
     }
-    .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
-    .title(this.title, { backgroundColor: Color.Transparent })
-    .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
+
+    .title({ builder: this.searchTitle(), height: this.topAvoid * 2 + 56 }, {
+      barStyle: BarStyle.STACK,
+      scrollEffectOptions: {
+        scrollEffectType: ScrollEffectType.GRADUAL_BLUR
+      },
+      backgroundColor: Color.Transparent,
+      systemMaterial: NativeMaterial.title(true),
+      paddingStart: LengthMetrics.vp(SEARCH_TITLE_EDGE_MARGIN)
+    })
+    .hideBackButton(false)
     .hideTitleBar(false)
     .backgroundColor($r('app.color.bg_page'))
+    .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
   }
 }

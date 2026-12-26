@@ -6,12 +6,13 @@
 单漫画源（JM），包名 `com.jmcomic.harmony`，无第三方依赖。
 
 **当前状态**：
-- master = **v1.2.1**（versionCode 22，2026-11-27，已发布）；GitHub Release 为 `releases/tag/v1.2.1`；本补丁修复连续滚动模式放大后无法横向平移
+- 最新版本为 **v1.3.0**（versionCode 23，2026-12-26），发布说明位于 `doc/releases/v1.3.0.md`。
+- v1.3.0 发布内容：全屏安全区与透明系统栏（标题栏模糊覆盖状态栏、列表透出）、无文字自适应搜索标题栏与系统返回键、详情展开 / 收起含标签、首页继续阅读直达阅读器对应章节页码、主题 / 字号 / 界面重整、跨章慢图与断网续读、下载断网续传与目录迁移保护。
 - 版本三处需同步：`AppScope/app.json5`（versionCode/versionName）、`Constants.APP_VERSION`（关于页/设置页动态显示）、`Changelog.ets`（应用内更新日志，倒序新增条目）
 - `feature/compat-sdk20` 分支：`compatibleSdkVersion` 降至 `6.0.0(20)` + 新 API 版本守卫与低版本降级（0 编译兼容告警，真机冒烟通过），**已推送、暂未合并且暂不发版**
 - `feature/v1.2-optimization` 分支：v1.2.0 优化内容（P0 修复、性能/异步 I/O、i18n、CI、单测、JmCrypto/ReaderImageCache 拆分、systemMaterial 清理），已真机回归并合并 master（可保留作后续对照）
 - v1.1.6 落地的主线能力：阅读器工具栏升级（进度圆环图标、进度与设置换位、打开底部 Tab 自动展开进度面板、进度条下上一章/下一章）；音量键在工具栏/半模态/加载错误遮罩/续读弹窗显示时恢复系统音量；移除侧边翻页栏与长按缩放并新增双指缩放开关；连续模式支持双指放大后继续纵向翻页，滚动条滑动显示/停止 300ms 隐藏/加深颜色；边界交互改为下拉刷新式整列表位移，松手达阈值才切章、惯性只回弹；新增自动预载下一章与 1-2 章预载数量，翻页命中缓存直接切章、连续模式自动拼接下一章页面实现跨章无缝滚动，超出设置的预载数据自动销毁
-- v1.1.5 落地的主线能力：统一 `SearchBar` 组件（首页按钮态 / 搜索入口与结果页输入态，系统沉浸材质 + 描边投影；搜索页排序改为栏内下拉，标题显示「搜索 / 搜索结果」）、阅读器工具栏改版（顶部漫画/章节标题 + 阴影，底部 HdsTabs 四按钮：自动翻页/章节/设置/进度，底栏阴影延伸至系统导航条，退出先恢复状态栏）、排行榜与每周必看标题栏统一（排序/期数/类型改为标题栏下拉 + contentStartOffset，入口迁至我的页）、收藏页改版（NavDestination STACK 标题 + 收藏夹下拉新建/删除 + 隐藏返回按钮 + 下拉刷新 + 加载时序修复）、列表缓存 `ListCache`（收藏夹/首屏漫画与发现页主页分区/最新首屏，冷启动先展示缓存再后台刷新，失败保留列表）、修复禁漫主页退出重进空白（固定 ArrayDataSource + replaceAll + 首帧加载态）
+- v1.1.5 落地的主线能力：统一 `SearchBar` 组件（首页按钮态 / 搜索入口与结果页输入态，系统沉浸材质 + 描边投影；搜索页排序改为栏内下拉，标题栏为无文字自适应搜索栏（与系统返回键共同占满宽度、两侧留白一致））、阅读器工具栏改版（顶部漫画/章节标题 + 阴影，底部 HdsTabs 四按钮：自动翻页/章节/设置/进度，底栏阴影延伸至系统导航条，退出先恢复状态栏）、排行榜与每周必看标题栏统一（排序/期数/类型改为标题栏下拉 + contentStartOffset，入口迁至我的页）、收藏页改版（NavDestination STACK 标题 + 收藏夹下拉新建/删除 + 隐藏返回按钮 + 下拉刷新 + 加载时序修复）、列表缓存 `ListCache`（收藏夹/首屏漫画与发现页主页分区/最新首屏，冷启动先展示缓存再后台刷新，失败保留列表）、修复禁漫主页退出重进空白（固定 ArrayDataSource + replaceAll + 首帧加载态）
 - v1.1.4 落地的主线能力：阅读页「只能加载三页」修复（移除 LazyForEach 子项的 active 视口门控，ReaderImage 挂载即加载；第 4 页起在线/离线/已下载均正常）、下载占用统计修复（`DownloadManager.ensurePublicRootReady()` + async `statDownloads`，等待公共 Download 根授权/切换完成）、历史删除即时刷新（HistoryPage 固定 ArrayDataSource + `replaceAll`，删除/清空后直接重载）、设置页分组间距统一 24vp
 - v1.1.3 落地的主线能力：繁体转简体（`ChineseConversion` 全局开关默认开，`JmApi.safeStr` / DetailCache / Database 读取链路 `t2s`，`SettingsKeys.T2S` + 设置页开关）、历史管理（HistoryPage 长按删除单条 + 标题栏菜单清空，确认弹窗 + `removeHistory/clearHistory`）、平板横屏半模态修复（详情页 / 阅读页 / 收藏 / 设置 bindSheet 显式 `preferType: BOTTOM`，详情页嵌套滚动 PARENT_FIRST/SELF_FIRST，防 detents 失效挤出「开始下载」按钮）、下载目录授权时机修复（DocumentViewPicker 从 initAsync 移到主页 loadContent 完成后触发 + onForeground 幂等重试最多 3 次，`setupPublicRoot` 各失败分支补日志，解决启动期无窗口内容导致 `downloadRootUri` 从未持久化、文件管理不可见）、ReaderImage 加载诊断日志（enqueue/start/done 队列状态与排队耗时、doLoad 本地/磁盘/网络各阶段、组件 discard 路径）
 - v1.1.2 落地的主线能力：下载写入系统 Download 目录（DocumentViewPicker DOWNLOAD 模式无感授权 Download/包名/，持久 URI 存 `DOWNLOAD_ROOT_URI`，6s 超时回退沙箱根；启动后台 migrateLegacy 把旧沙箱章节目录 rename/拷贝迁移，`localHit/chapterRoots/existingChapterDirs` 双根回读，detail 封面仍留沙箱）、已下载离线秒开（`loadChapter` 本地优先读 pages.json，未下载且 `Network.isOnline()` 为 false 快速失败；`selectDomain` 加 12s 整体兜底与 probe 拒绝处理；ReaderImage 网络分支前离线检查、GIF 分支走 localHit）、评论多页缓存（commentsJson v2 包装 `{"v":2,"p":{"1":"<json>"}}` 兼容旧数组格式，下载 capture 预缓存前 3 页，CommentsPage 任意页读写）、历史显示作者（history.author 幂等 ALTER + 重建兜底，详情 insertHistory 传 author，HistoryPage 以 `作者:` 行替换章节序号行）、删除下载联动 `ImageCache.removeByComic` 清 img_cache 归因条目（CacheManager 统计覆盖双根）、我的页新增下载卡片（封面横滑 + 进度 400ms 防抖重载 + `SHOW_DOWNLOAD_IMAGES` 开关）并移除追更入口（FollowPage 删除、router_map 减一条），历史/下载页 GRADUAL_BLUR 沉浸标题栏
@@ -55,16 +56,22 @@ ohos/entry/src/main/ets/
 │   ├── database/Database.ets   -- SQLite（pica_comic.db：history/downloads/download_chapters/comic_cache/image_cache + 热查询索引）
 │   ├── download/DownloadManager.ets -- 章节下载队列（后台任务/页级进度/暂停重试/离线页列表）
 │   ├── cache/DetailCache.ets -- 已下载漫画详情/封面/评论本地缓存（详情页秒开）
+│   ├── cache/ReaderImageCache.ets -- 阅读器像素 LRU、并发队列与预取
 │   ├── cache/ImageCache.ets -- 图片持久磁盘缓存（URL→字节，先缓存后网络写穿；仅超挡位上限淘汰，页图先于缩略图，阅读中漫画 pin 保护）
 │   ├── cache/ListCache.ets -- 收藏/发现列表首屏 JSON 缓存（收藏夹+首屏漫画、发现主页分区+最新首屏，冷启动先展示后刷新）
 │   ├── cache/CacheManager.ets -- 缓存占用统计/上限挡位分阶段淘汰（含 pin 保护）/清理（设置页缓存管理）
 │   ├── model/             -- Comic, Chapter, ReaderParam
 │   └── preferences/Settings.ets -- 键值存储
+├── ui/
+│   ├── material/          -- NativeMaterial（标题、HDS、Sheet）、JmSurface（正文背板）
+│   └── controls/          -- JmActionButton（图标与文字按钮）
 ├── components/
+│   ├── comic/ComicRow.ets -- 六个漫画列表共用行内容
+│   ├── feedback/          -- PageStateView、LoadMoreFooter
+│   ├── settings/ReadingOptionsList.ets -- 两个阅读设置入口共享 14 项控件
 │   ├── ReaderImage.ets    -- 阅读器图片组件（下载→解码→反打乱，失败可重试）
-│   ├── ReaderImageCache.ets -- 阅读器像素 LRU、并发队列与预取
 │   ├── NetworkImage.ets   -- 普通网络图片（封面等，无需反打乱）
-│   ├── SearchBar.ets      -- 统一搜索栏（按钮态/输入态 + 系统材质 + 可选排序下拉，首页/搜索入口/搜索结果页共用）
+│   ├── SearchBar.ets      -- 统一搜索栏（按钮态/输入态 + JmSurface 静态背板 + 可选排序下拉，首页/搜索入口/搜索结果页共用）
 │   └── SettingItem/SettingSwitch/SettingSelect/SettingCommon/SettingCheckItem/SettingInfoItem
 ├── pages/
 │   ├── MainPage.ets       -- 底部 Tab 主页
@@ -89,7 +96,7 @@ ohos/entry/src/main/ets/
 
 ### 主题与颜色规范（深色模式）
 1. **UI 颜色一律 `$r('app.color.*')` 资源令牌**（base/dark 同名自动切换），禁止硬编码色值（阅读器黑底白字、图片遮罩等固定色除外）
-2. **品牌色用 `@StorageProp('themeColor') themeColor: string = '#2563EB'`**，绑定 `this.themeColor`；ThemeManager 的颜色 getter 已删除，勿恢复
+2. **主题** 用 `@StorageProp('themeColor') themeColor: string = DEFAULT_THEME_COLOR` 订阅兼容键。禁止直接将键当作颜色。原生按钮与开关继承 MainPage 的 WithTheme，自绘组件按背景与用途调用 ThemePalette。
 3. **禁止为颜色变化挂状态**：不要用 `@StorageLink('isDarkMode')`/`themeVersion` 触发重绘，资源切换无需任何逻辑
 4. 系统 API（`setWindowBackgroundColor` 等）需要具体色值 → `ThemeManager.windowBackground`（唯一合法取值口）
 5. 新增颜色必须在 `base/element/color.json` 与 `dark/element/color.json` 同时定义
@@ -114,8 +121,8 @@ ohos/entry/src/main/ets/
 
 | 令牌 | Light | Dark | 用途 |
 |---|---|---|---|
-| `bg_page` | #F8F9FA | #111827 | 页面底层（Level 0） |
-| `bg_surface` | #FFFFFF | #1F2937 | 卡片/列表容器（Level 1） |
+| `bg_page` | #F6F7F9 | #131416 | 页面底层（Level 0） |
+| `bg_surface` | #FFFFFF | #282A2E | 卡片/列表容器（Level 1） |
 | `bg_elevated` | #FFFFFF | #374151 | 浮层/更高层级（Level 2，自定义弹窗用；系统弹层自适配） |
 | `bg_fill` | #F3F4F6 | #374151 | chip/输入框/行填充 |
 | `text_primary` | #1A1A1A | #F3F4F6 | 正文 |
@@ -123,10 +130,10 @@ ohos/entry/src/main/ets/
 | `text_tertiary` | #999999 | #9CA3AF | 提示/禁用 |
 | `text_on_brand` | #FFFFFF | #FFFFFF | 彩色底（品牌色/危险色）上的前景白 |
 | `divider` | #E5E7EB | #374151 | 分割线/边框 |
-| `brand_primary` | #2563EB | #3B82F6 | 默认品牌色（仅种子值，运行时用 themeColor） |
+| `accent_text_blue` | #0A59F7 | #86AEFF | 小字链接。默认操作填充取系统资源 |
 | `danger` | #FF3B30 | #FF453A | 错误态 |
 | `shadow` | #33000000 | 透明 | 投影（深色下按设计规范去除） |
-| `start_window_background` | #F8F9FA | #111827 | 启动页 |
+| `start_window_background` | #F6F7F9 | #131416 | 启动页 |
 
 - **深色策略**：`ThemeManager.setDarkModePolicy('system'|'enabled'|'disabled')` → `setColorMode(NOT_SET|DARK|LIGHT)`；策略存 `AppStorage('darkModePolicy')` 供设置页刷新
 - **品牌色**：`ThemeManager.setThemeColor` 持久化 + `AppStorage('themeColor')`；组件用 `@StorageProp('themeColor')` 响应
@@ -225,7 +232,7 @@ URL → Network.getBytes(http栈) → 魔数嗅探(looksLikeImage)
 - **全程隐藏**：阅读器内状态栏从进入直到退出**始终隐藏**——打开工具栏/半模态**不再恢复**状态栏。原因：状态栏恢复 → `avoidAreaChange` 回写 `topAvoidHeight` → `@StorageProp` 触发整棵树重渲染（Swiper `.index`/`.scale` 等属性重挂），图片肉眼可见错位。`@Watch('onOverlayChanged')` 与 `lastTopAvoid` 缓存已删除；`setStatusBarVisible` 仅两处调用（进入延时隐藏、退出恢复），世代号 `statusBarGen` 防乱序
 - **进入/退出**：`aboutToAppear` 延后 `ENTRY_BAR_HIDE_DELAY=400ms` 无条件隐藏（跨过 push 转场，避免前一页避让区在转场中塌陷）；`aboutToDisappear` 无条件 `setStatusBarVisible(true)` 恢复（世代号令挂起的隐藏失效），保证下一页避让就绪
 - **工具栏 padding**：直接 `topAvoid + 6`（阅读期间 topAvoid 恒为 0 → 贴顶 6vp；进入后 400ms 窗口内打开则取真实状态栏高，语义正确）。内容链（Stack/Scroll/List）高度一律 `100%`、**不读 topAvoid/bottomAvoid** → 避让切换不影响容器高度（topAvoid 仅工具栏 padding、bottomAvoid 仅工具栏底条/设置页使用）
-- 沉浸式布局 `setWindowLayoutFullScreen(true)` 仍开启（内容延伸至系统栏区域，靠 `expandSafeArea` + `topAvoidHeight`/`bottomAvoidHeight` padding 避让，整链写法见下节）
+- 窗口使用沉浸式全屏布局，状态栏与导航条背景透明。普通页面根容器用 `expandSafeArea` 扩展上下且不加根 top padding；标题栏使用自定义 builder + 高度 `topAvoidHeight * 2 + 56`（`PageTitle` / `SearchTitle` 等），既让系统返回键垂直居中（约 `[54,148][189,283]`），也让 GRADUAL_BLUR 模糊覆盖状态栏并与背后列表内容合成；列表/滚动容器用 `contentStartOffset`/`contentEndOffset` 代替顶底 padding（有标题页起始偏移包含 `topAvoidHeight + 56`）。例外：发现页是根页签、没有系统返回键，标题高度用 `topAvoidHeight + 56` 并保持列表 `contentStartOffset(topAvoidHeight + 60)`，避免标题模糊层压住首行「查看更多」导致无法点击；搜索入口页 `contentStartOffset` 用 `topAvoidHeight * 2 + 56`，避免标题层拦截搜索历史清空按钮。发现「查看更多」二级页（`JmPromotePage`）、搜索页与搜索入口页、评论页同样启用 `GRADUAL_BLUR`；账户页静态内容与详情页 hero 不启用。首页悬浮页签按 `bottomAvoidHeight` 避让手势条并使用透明 `gradientMask`。阅读器通过组件的 `expandSafeArea` 保留图片上下沉浸绘制，工具栏根据窗口避让信息定位。
 - API 前置条件：`setSpecificSystemBarEnabled(name, enable, animate?)` 需全屏布局 + 主窗口（`SpecificSystemBar = 'status' | 'navigation' | 'navigationIndicator'`），底部手势条用 `'navigationIndicator'`；批量版 `setWindowSystemBarEnable(['navigation'])`
 - 避让高度监听：`avoidAreaChange` 事件 → `EntryAbility.updateAvoidAreas`（状态栏隐藏/恢复也会触发该事件回写 topAvoidHeight；也可用 `@Env(SystemProperties.WINDOW_AVOID_AREA)` 响应式方案）
 
@@ -295,7 +302,7 @@ URL → Network.getBytes(http栈) → 魔数嗅探(looksLikeImage)
 3. `data/preferences/Settings.ets` 读写
 
 ### Q: 如何修改主题颜色？
-编辑 `common/ThemeManager.ets` 中的颜色定义。
+预设映射见 `common/ThemePreset.ets`，角色解析见 `ui/theme/ThemePalette.ets`。调整资源时同步 `doc/ui/palette.json` 和深浅两套 color.json。
 
 ### Q: 如何排查图片显示问题？
 ```powershell
@@ -321,7 +328,7 @@ devecocli log --keyword ReaderPage --from 2m
 检查域名切换（JM 设置页换线路）、查看 `devecocli log --keyword JmApi`，确认 token/时间戳生成与 AES 解密是否正常。
 
 ### Q: `systemMaterial` 沉浸光感不生效 / 日志报 "Material inactive: out of scope"？
-1. **组件作用域限制（真机 hilog 实锤，最隐蔽的根因）**：`systemMaterial` 挂在**普通内容区组件**（自定义浮层、NavDestination 根、页面正文）上会被框架直接禁用并刷 `Material inactive: out of scope. Use component in navigation title bar or Tabbar.`（每处一条）。组件必须位于 **navigation title bar / TabBar 内**，或经组件 options 设置（`.title('', { systemMaterial })`、`bindSheet` 的 `systemMaterial` 等系统弹层）。修法：把浮层按钮移进 `NavDestination .title()` 自定义标题栏，并配 `barStyle: BarStyle.STACK`（标题栏悬浮在内容上层，保持 hero 沉浸延伸布局）。内容区其它按钮（详情页 hero 四按钮）结构上无法入 scope，**勿设材质**，保持裸图标或用半透明底模拟
+1. **组件作用域限制（真机 hilog 实锤，最隐蔽的根因）**：`systemMaterial` 挂在**普通内容区组件**（自定义浮层、NavDestination 根、页面正文）上会被框架直接禁用并刷 `Material inactive: out of scope. Use component in navigation title bar or Tabbar.`（每处一条）。组件必须位于 **navigation title bar / TabBar 内**，或经组件 options 设置（`.title('', { systemMaterial })`、`bindSheet` 的 `systemMaterial` 等系统弹层）。修法：把浮层按钮移进 `NavDestination .title()` 自定义标题栏，并配 `barStyle: BarStyle.STACK`（标题栏悬浮在内容上层，保持 hero 沉浸延伸布局）。正文控件通过 JmSurface 使用自定义背板，详情页四个按钮共用 DetailActionBar 的静态半透明底
 2. `AppScope/app.json5` 缺 `"targetAPIVersion": 26`（app 级 enable metadata 生效要求 targetAPIVersion ≥ 26）
 3. `module.json5` 缺 metadata `ohos.arkui.UIMaterial.state = "enable"`（须配在 entry 类型 module）
 4. 材质层级在不透明背景**之下**（官方 FAQ）：组件须 `.backgroundColor(Color.Transparent)`，`systemMaterial` 放样式属性之后；**勿与 `backgroundBlurStyle` 同设**（模糊层覆盖材质层，且材质自带 materialFilter 已含模糊）；勿整页 + 子组件嵌套材质

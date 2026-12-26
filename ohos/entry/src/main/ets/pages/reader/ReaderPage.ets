@@ -1,7 +1,12 @@
 // pages/reader/ReaderPage.ets - 阅读器（6 阅读模式 + 手势缩放 + bindSheet 设置/章节 + 续读 + 进度保存）- NavDestination
+import { ContentLayout } from '../../ui/layout/ContentLayout';
+import { ThemePalette } from '../../ui/theme/ThemePalette';
+import { ReaderTopBar } from './ReaderTopBar';
+import { ReaderProgressPanel } from './ReaderProgressPanel';
+import { NativeMaterial } from '../../ui/material/NativeMaterial';
 import { window } from '@kit.ArkUI';
 import { uiMaterial } from '@kit.ArkUI';
-import { HdsTabs, HdsTabsController, hdsMaterial } from '@kit.UIDesignKit';
+import { HdsTabs, HdsTabsController } from '@kit.UIDesignKit';
 import { inputConsumer, KeyCode, KeyEvent } from '@kit.InputKit';
 import { Translations } from '../../common/Translations';
 import { NavUtil } from '../../common/NavUtil';
@@ -16,10 +21,8 @@ import { Network } from '../../common/Network';
 import { Logger } from '../../common/Logger';
 import { ArrayDataSource } from '../../common/ArrayDataSource';
 import { ReaderImage } from '../../components/ReaderImage';
-import { ReaderImageCache } from '../../components/ReaderImageCache';
-import { SettingSwitch } from '../../components/SettingSwitch';
-import { SettingSelect } from '../../components/SettingSelect';
-import { SettingCorner } from '../../components/SettingCommon';
+import { ReaderImageCache } from '../../data/cache/ReaderImageCache';
+import { ReadingChange, ReadingOptionsList } from '../../components/settings/ReadingOptionsList';
 import { ImageCache } from '../../data/cache/ImageCache';
 import { DEFAULT_THEME_COLOR } from '../../common/Constants';
 
@@ -30,10 +33,10 @@ const ZOOM_RESET_THRESHOLD = 1.05;
 const CHAPTER_EDGE_THRESHOLD: number = 80;
 /** 水平滚动条显示后自动隐藏的延时（ms） */
 const SCROLL_BAR_HIDE_MS: number = 600;
-/** 自动翻页可选间隔（秒） */
-const AUTO_TIMES: number[] = [3, 5, 8, 10, 15];
 /** 进入阅读器后隐藏状态栏的延时（ms，跨过 push 转场再切换避让） */
 const ENTRY_BAR_HIDE_DELAY: number = 400;
+/** 默认点按容许在整个命中区域内移动，需限制位移，避免拖动松手被识别成翻页。 */
+const TAP_THRESHOLD_VP: number = 8;
 
 /** onScrollFrameBegin 返回值（ArkTS 不允许对象字面量直接作为接口返回值） */
 class ScrollFrameOffset {
@@ -64,6 +67,7 @@ export function ReaderPageBuilder(name: string, param: object) {
 
 @Component
 export struct ReaderPage {
+  private sheetMaterial: uiMaterial.Material | undefined = NativeMaterial.sheet();
   pageParam: object | undefined = undefined;
   comicId: string = '';
   source: string = '';
@@ -96,6 +100,8 @@ export struct ReaderPage {
   private stripAtEndFlag: boolean = false;
   /** 连续模式是否有手指按住（惯性滑动时已松手，不得在滚动停止时误触发切章） */
   private stripTouchActive: boolean = false;
+  // 图片重试和父容器手势可能收到同一次触摸。新一轮按下时重新允许分区操作。
+  private retryTap: boolean = false;
   /** 边界回弹动画进行中：忽略新的边缘拉动，避免动画与滚动相互抢帧造成卡顿 */
   private stripEdgeSettling: boolean = false;
   private toolbarTabs: HdsTabsController = new HdsTabsController();
@@ -137,17 +143,21 @@ export struct ReaderPage {
   /** 连续模式横向平移的起点 */
   private stripPanBaseX: number = 0;
   /** 阅读器视口宽度（vp），用于限制放大后的横向平移范围 */
+  @State compactTools: boolean = false
+  @State gridColumns: string = '1fr 1fr 1fr'
   private readerWidth: number = 0;
+  private readerHeight: number = 0;
   /** 连续模式是否处于缩放态 */
   @State stripZoomed: boolean = false;
   /** 连续模式数据源（LazyForEach：replaceAll→onDataReloaded 切章刷新，List cachedCount 预建屏外节点） */
   private stripSource: ArrayDataSource<string> = new ArrayDataSource<string>();
-  /** 连续模式定位重校期：期间忽略 onScrollIndex 上报（防瞬时索引污染窗口/预热/进度，参考 restoreGuard） */
+  /** 程序定位或停滚后保留当前页，用户再次滚动时恢复按首个可见项记页。 */
   private stripGuard: boolean = false;
   /** 连续模式章节世代号：切章 ++，延迟回调校验后丢弃旧章结果（参考 chapterGeneration） */
   private stripGeneration: number = 0;
   /** 定位重校定时器集合 */
   private stripAnchorTimers: number[] = [];
+  private stripRechecks: number = 0;
   /** 预载章节页列表缓存（最多保留 preloadChapterCount 章，默认 1-2 章） */
   private preloadPages: Map<string, string[]> = new Map();
   private preloadOrder: string[] = [];
@@ -159,6 +169,8 @@ export struct ReaderPage {
   private stripSaveTimer: number = -1;
   /** push-first 进入：首章自取完成后触发一次续读检查（期间禁止落盘，防止把已存进度覆盖为 0） */
   private pendingRestore: boolean = false;
+  /** 首页继续阅读直达目标页（0 起）；-1 走默认续读弹窗 */
+  private directStartPage: number = -1;
   /** 组件存活标记：异步回调（取章/续读）返回时若已退出则丢弃状态写入 */
   private alive: boolean = true;
   /** 状态栏切换世代号（并发切换仅末次生效，防止隐藏/恢复乱序） */
@@ -203,6 +215,7 @@ export struct ReaderPage {
       this.images = p.images;
       this.chapters = p.chapters;
       this.currentChapterOrder = p.currentChapterOrder;
+      this.directStartPage = p.startPage;
     }
     // 阅读中漫画 pin：该漫画的缓存资源（页面图/封面/详情）超限淘汰时跳过
     ImageCache.pinComic(this.comicId);
@@ -212,7 +225,14 @@ export struct ReaderPage {
       // 等配置加载完再预取，保证按正确质量档解码
       this.preloadAround(this.currentIndex);
       if (this.images.length > 0) {
-        this.restoreProgress();
+        if (this.directStartPage >= 0) {
+          const page: number = this.directStartPage;
+          this.directStartPage = -1;
+          this.navigateToIndex(page);
+          this.saveProgress();
+        } else {
+          this.restoreProgress();
+        }
         void this.preloadNextChapters();
       } else {
         // push-first 进入：详情页同步转场后由阅读器自取首章（内容层 loading overlay），
@@ -279,6 +299,12 @@ export struct ReaderPage {
 
   private async loadConfig(): Promise<void> {
     await ReadingConfig.load();
+    this.syncReadingConfig();
+    this.setKeepScreenOn(this.keepScreenOn);
+    this.updateVolumeKeySubscription();
+  }
+
+  private syncReadingConfig(): void {
     this.readMode = ReadingConfig.readMode;
     this.tapTurnPage = ReadingConfig.tapTurnPage;
     this.invertTap = ReadingConfig.invertTap;
@@ -293,8 +319,6 @@ export struct ReaderPage {
     this.volumeKeyTurnPage = ReadingConfig.volumeKeyTurnPage;
     this.imageQuality = ReadingConfig.imageQuality;
     this.autoPageTime = ReadingConfig.autoPageTime;
-    this.setKeepScreenOn(this.keepScreenOn);
-    this.updateVolumeKeySubscription();
   }
 
   // ---------- 音量键翻页（inputConsumer 优先响应系统功能键，API16+） ----------
@@ -416,6 +440,7 @@ export struct ReaderPage {
         title: Translations.t('resume_reading'),
         message: `${Translations.t('resume_hint_prefix')}${page + 1}${Translations.t('resume_hint_suffix')}`,
         primaryButton: {
+          fontColor: ThemePalette.dialog(this.themeColor),
           value: Translations.t('from_start'),
           action: () => {
             this.resumeDialogVisible = false;
@@ -425,16 +450,12 @@ export struct ReaderPage {
           }
         },
         secondaryButton: {
-          value: Translations.t('resume_reading'),
-          fontColor: this.themeColor,
+          value: Translations.t('continue_reading'),
+          fontColor: ThemePalette.dialog(this.themeColor),
           action: () => {
             this.resumeDialogVisible = false;
             this.updateVolumeKeySubscription();
             this.navigateToIndex(page);
-            if (this.isStrip()) {
-              // 连续模式：START 对齐 + 80/400ms 重校（解码前后高度变化需重复校正落点）
-              this.stripAnchor(page);
-            }
           }
         },
         cancel: () => {
@@ -446,7 +467,8 @@ export struct ReaderPage {
   }
 
   private async saveProgress(): Promise<void> {
-    if (this.comicId.length === 0 || this.source.length === 0) {
+    // 首次取章失败时没有可保存的页，退出不可覆盖上次有效进度。
+    if (this.images.length === 0 || this.comicId.length === 0 || this.source.length === 0) {
       return;
     }
     const chapter: string = this.chapters.length > 0 ? String(this.currentChapterOrder) : '';
@@ -680,7 +702,7 @@ export struct ReaderPage {
       this.preloadInflight.add(chapter.id);
       try {
         let pages: string[] = await DownloadManager.readChapterPages(chapter.id);
-        if (pages.length === 0) {
+        if (pages.length === 0 && await Network.isOnline()) {
           const ch: Chapter = await JmApi.getChapter(chapter.id);
           pages = ch.imageUrls;
         }
@@ -734,13 +756,17 @@ export struct ReaderPage {
     return false;
   }
 
-  /** 统一跳页入口：翻页模式驱动 Swiper.index 属性，连续模式驱动 Scroller；smooth=true 用于进度条拖动过渡 */
-  private navigateToIndex(target: number, smooth: boolean = false): void {
+  /** 统一跳页入口。连续列表拖动滑块时即时定位，松手后校正加载引起的位置变化。 */
+  private navigateToIndex(target: number): void {
     this.clearChapterEdgeHint();
     const total: number = this.stripTotalCount();
     const idx: number = Math.max(0, Math.min(target, total - 1));
     this.zoomScale = 1.0;
     this.resetStripZoom();
+    if (this.isStrip()) {
+      this.syncStripChapter(idx);
+      this.scheduleStripSave();
+    }
     this.currentIndex = idx;
     this.stripAtStartFlag = idx <= 0;
     this.stripAtEndFlag = idx >= total - 1;
@@ -750,51 +776,54 @@ export struct ReaderPage {
       this.stripEdgeReady = false;
     }
     if (this.isStrip()) {
-      this.stripScrollTo(idx, smooth);
+      this.stripAnchor(idx);
+      if (this.autoPreloadNext && total - idx <= 3) {
+        void this.appendNextStripChapter();
+      }
     }
     this.preloadAround(idx);
   }
 
   /** 连续模式滚动到指定页（START 顶部对齐：默认 AUTO 在图片矮于视口时贴底，导致首可见项退 1 页，参考项目踩坑注释） */
-  private stripScrollTo(idx: number, smooth: boolean = false): void {
+  private stripScrollTo(idx: number): void {
     try {
-      this.stripScroller.scrollToIndex(idx, smooth, ScrollAlign.START);
+      this.stripScroller.scrollToIndex(idx, false, ScrollAlign.START);
     } catch (e) {
       Logger.warn('ReaderPage', `scrollToIndex failed: ${Logger.describe(e)}`);
     }
   }
 
-  /** 关键落点重校（参考项目 restoreReadPosition）：立即 START 对齐 + 80/400ms 两次校正（图片解码前后 item 高度会变化），
-   *  期间 stripGuard 屏蔽 onScrollIndex 上报，最后一次再等 400ms 释放；全程带世代校验 */
+  /** 解码改变行高时重校；程序滚动的中间帧和末页贴底时的前一项都不能覆盖目标页。 */
   private stripAnchor(idx: number): void {
     this.clearStripAnchorTimers();
     this.stripGuard = true;
-    const gen: number = this.stripGeneration;
+    this.stripRechecks = 0;
     this.stripScrollTo(idx);
-    const delays: number[] = [80, 400];
-    for (let i = 0; i < delays.length; i++) {
-      const delay: number = delays[i];
-      const isLast: boolean = i === delays.length - 1;
-      const timer: number = setTimeout(() => {
-        this.stripAnchorTimers = this.stripAnchorTimers.filter((t: number) => t !== timer);
-        if (gen !== this.stripGeneration) {
-          this.stripGuard = false;
-          return;
-        }
+    if (!this.sliderDragging) {
+      this.queueStripAlignment(idx, 80);
+      this.queueStripAlignment(idx, 400);
+    }
+  }
+
+  private queueStripAlignment(idx: number, delay: number): void {
+    const gen: number = this.stripGeneration;
+    const timer: number = setTimeout(() => {
+      this.stripAnchorTimers = this.stripAnchorTimers.filter((t: number) => t !== timer);
+      if (gen === this.stripGeneration && this.stripGuard && this.currentIndex === idx) {
         this.stripScrollTo(idx);
-        Logger.info('ReaderPage', `strip anchor idx=${idx} delay=${delay}ms gen=${gen}`);
-        if (isLast) {
-          const release: number = setTimeout(() => {
-            this.stripAnchorTimers = this.stripAnchorTimers.filter((t: number) => t !== release);
-            if (gen === this.stripGeneration) {
-              this.stripGuard = false;
-              Logger.debug('ReaderPage', `strip guard released gen=${gen}`);
-            }
-          }, 400);
-          this.stripAnchorTimers.push(release);
-        }
-      }, delay);
-      this.stripAnchorTimers.push(timer);
+      }
+    }, delay);
+    this.stripAnchorTimers.push(timer);
+  }
+
+  private syncStripChapter(index: number): void {
+    const seg: StripSegment | undefined = this.segmentAt(index);
+    if (seg !== undefined && seg.order !== this.currentChapterOrder) {
+      void this.saveProgress();
+      this.currentChapterOrder = seg.order;
+      this.images = seg.pages;
+      this.clearChapterEdgeHint();
+      void this.preloadNextChapters();
     }
   }
 
@@ -849,11 +878,11 @@ export struct ReaderPage {
   }
 
   private handleDoubleTap(): void {
-    if (!this.doubleTapZoom) {
+    if (this.retryTap || !this.doubleTapZoom) {
       return;
     }
     if (this.isStrip()) {
-      // 连续模式：双击切换外层 Scroll 缩放（与 pinch 共用 stripZoom/stripZoomed 状态）
+      // 连续模式：双击切换 List 缩放（与 pinch 共用 stripZoom/stripZoomed 状态）
       if (this.stripZoom > 1.0) {
         this.resetStripZoom();
       } else {
@@ -1311,7 +1340,14 @@ export struct ReaderPage {
         void this.preloadNextChapters();
         if (this.pendingRestore) {
           this.pendingRestore = false;
-          this.restoreProgress();
+          if (this.directStartPage >= 0) {
+            const page: number = this.directStartPage;
+            this.directStartPage = -1;
+            this.navigateToIndex(page);
+            this.saveProgress();
+          } else {
+            this.restoreProgress();
+          }
         }
         if (!silent) {
           this.saveProgress();
@@ -1337,6 +1373,9 @@ export struct ReaderPage {
   }
 
   private onZoneTap(zone: number): void {
+    if (this.retryTap) {
+      return;
+    }
     if (this.showToolbar) {
       // 工具栏可见时任意点按关闭（对齐原版交互）
       this.showToolbar = false;
@@ -1372,7 +1411,10 @@ export struct ReaderPage {
   @Builder
   pageImage(url: string, dual: boolean) {
     if (url.length > 0) {
-      ReaderImage({ url: url, imageLayout: this.imageLayout, fill: true, dual: dual })
+      ReaderImage({
+        url: url, imageLayout: this.imageLayout, fill: true, dual: dual,
+        onRetry: () => { this.retryTap = true; }
+      })
     } else {
       Column({ space: 8 }) {
         LoadingProgress().width(40).height(40).color($r('app.color.text_on_reader'))
@@ -1430,36 +1472,21 @@ export struct ReaderPage {
     Swiper() {
       LazyForEach(this.dualSource, (p: number) => {
         Row({ space: 0 }) {
-          if (this.readMode === 5) {
-            // 双页反向：右页在前；两半贴中线对齐（消除中部间隔）
-            if (p + 1 < this.images.length) {
-              Stack({ alignContent: Alignment.End }) {
-                this.pageImage(this.images[p + 1], true)
-              }
-              .width('50%').height('100%').clip(true)
-              Stack({ alignContent: Alignment.Start }) {
-                this.pageImage(this.images[p], true)
-              }
-              .width('50%').height('100%').clip(true)
+          if (p + 1 >= this.images.length) {
+            // 奇数章尾只有一页，两种双页顺序都按单页居中显示。
+            Stack() {
+              this.pageImage(this.images[p], false)
             }
-          else {
-              Stack() {
-                this.pageImage(this.images[p], true)
-              }
-              .width('100%').height('100%').clip(true)
-            }
-          }
-          else {
+            .width('100%').height('100%').clip(true)
+          } else {
             Stack({ alignContent: Alignment.End }) {
-              this.pageImage(this.images[p], true)
+              this.pageImage(this.images[this.readMode === 5 ? p + 1 : p], true)
             }
             .width('50%').height('100%').clip(true)
-            if (p + 1 < this.images.length) {
-              Stack({ alignContent: Alignment.Start }) {
-                this.pageImage(this.images[p + 1], true)
-              }
-              .width('50%').height('100%').clip(true)
+            Stack({ alignContent: Alignment.Start }) {
+              this.pageImage(this.images[this.readMode === 5 ? p : p + 1], true)
             }
+            .width('50%').height('100%').clip(true)
           }
         }
         .width('100%').height('100%')
@@ -1469,7 +1496,7 @@ export struct ReaderPage {
           y: p === Math.floor(this.currentIndex / 2) ? this.zoomScale : 1
         })
         .animation({ duration: this.multiTouch ? 0 : 200, curve: Curve.FastOutSlowIn })
-      }, (p: number) => `${p}`)
+      }, (p: number) => p + '-' + this.images[p] + '-' + (this.images[p + 1] ?? ''))
     }
     .index(Math.floor(this.currentIndex / 2))
     .cachedCount(2)
@@ -1505,6 +1532,7 @@ export struct ReaderPage {
               ReaderImage({
                 url: url,
                 imageLayout: this.imageLayout,
+                onRetry: () => { this.retryTap = true; },
                 fill: false
               }).expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
             } else {
@@ -1518,6 +1546,7 @@ export struct ReaderPage {
             }
           }
           .width('100%')
+          .id('readerStripPage' + (idx + 1).toString())
           // 官方示例7：item 到滚动祖先间所有直接节点整链 expandSafeArea，
           // 否则滚动后扩展失效（滚动容器内必须按嵌套关系成链配置）
           .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
@@ -1539,7 +1568,7 @@ export struct ReaderPage {
       .scrollBar(this.stripScrollBarVisible ? BarState.On : BarState.Off)
       .scrollBarColor('#888888')
       .scrollBarWidth(4)
-      .onScroll(() => { this.pulseStripScrollBar(); })
+      .onDidScroll(() => { this.pulseStripScrollBar(); })
       .onScrollStart(() => {
         this.stripAtStartFlag = this.stripScroller.currentOffset().yOffset <= 0;
         this.stripEdgePull = 0;
@@ -1556,13 +1585,26 @@ export struct ReaderPage {
       })
       .onScrollStop(() => {
         this.scheduleStripScrollBarHide();
+        // 慢图替换占位后 List 可能改变首项。复用定位校正，仅在页码漂移时回到停下的页。
+        if (!this.stripGuard && !this.loadingChapter && !this.stripEdgeSettling) {
+          this.stripGuard = true;
+          this.stripRechecks = 0;
+        }
         // 惯性滑动停止时手指已不在屏上：只回弹，不触发切章
         if (!this.stripTouchActive && !this.stripEdgeSettling) {
           this.cancelStripEdgePull();
         }
       })
+      // 通过 List 自身的输入来源解除定位，滑动、滚轮和滚动条均不依赖点按层的触摸时序。
+      .onWillScroll((offset: number, state: ScrollState, source: ScrollSource) => {
+        if (this.stripGuard && offset !== 0 && source !== ScrollSource.SCROLLER &&
+          source !== ScrollSource.SCROLLER_ANIMATION && state !== ScrollState.Idle) {
+          this.clearStripAnchorTimers();
+          this.stripGuard = false;
+        }
+      })
       // 边界拉动：只累计拉动距离并显示指示器，松手时在 settleStripEdgePull 中判断是否切章
-      .onScrollFrameBegin((offset: number, state: ScrollState) => {
+      .onScrollFrameBegin((offset: number, _state: ScrollState) => {
         if (this.stripEdgeSettling) {
           return new ScrollFrameOffset(0);
         }
@@ -1635,19 +1677,17 @@ export struct ReaderPage {
       .animation({ duration: this.multiTouch ? 0 : 200, curve: Curve.FastOutSlowIn })
       .onScrollIndex((first: number, last: number) => {
         if (this.stripGuard) {
-          // 定位重校期：忽略瞬时首项，防止污染 currentIndex/预热/进度（参考 restoreGuard）
+          // 慢图可能在定时校正结束后才改变首项。仅在未手动滑动且非末页贴底时补偿。
+          const atEnd: boolean = last === this.stripSource.totalCount() - 1 && first <= this.currentIndex;
+          if (!this.sliderDragging && first >= 0 && first !== this.currentIndex && !atEnd &&
+            this.stripAnchorTimers.length === 0 && this.stripRechecks < 3) {
+            this.stripRechecks++;
+            this.queueStripAlignment(this.currentIndex, 32);
+          }
           return;
         }
         if (first >= 0) {
-          const seg: StripSegment | undefined = this.segmentAt(first);
-          if (seg !== undefined && seg.order !== this.currentChapterOrder) {
-            // 跨章：先落盘旧章进度，再切换当前章（images 用于章内页码/保存）
-            this.saveProgress();
-            this.currentChapterOrder = seg.order;
-            this.images = seg.pages;
-            this.clearChapterEdgeHint();
-            void this.preloadNextChapters();
-          }
+          this.syncStripChapter(first);
           if (first !== this.currentIndex) {
             Logger.debug('ReaderPage', `strip first index -> ${first}`);
             this.currentIndex = first;
@@ -1664,6 +1704,67 @@ export struct ReaderPage {
     .width('100%').height('100%')
     .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
     .clip(false)
+    // 连续模式将点按和缩放挂在 List 的父容器上，避免透明分区拦截纵向滚动。
+    .onTouch((event: TouchEvent) => {
+      const multi: boolean = this.pinchZoom && event.touches.length > 1;
+      if (this.multiTouch !== multi) {
+        this.multiTouch = multi;
+      }
+      if (event.type === TouchType.Down || event.type === TouchType.Move) {
+        this.stripTouchActive = true;
+        if (event.type === TouchType.Down) {
+          this.retryTap = false;
+          this.stripEdgeSettling = false;
+        }
+      }
+      if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+        this.stripTouchActive = false;
+        this.settleStripEdgePull();
+      }
+    })
+    .parallelGesture(
+      GestureGroup(GestureMode.Parallel,
+        GestureGroup(GestureMode.Exclusive,
+          TapGesture({ count: 2, distanceThreshold: TAP_THRESHOLD_VP }).onAction(() => { this.handleDoubleTap(); }),
+          TapGesture({ count: 1, distanceThreshold: TAP_THRESHOLD_VP }).onAction((event: GestureEvent) => {
+            this.handlePageTap(event);
+          })
+        ),
+        PinchGesture({ fingers: 2 })
+          .onActionStart(() => {
+            if (!this.pinchZoom) {
+              return;
+            }
+            this.multiTouch = true;
+            this.stripPinchBase = this.stripZoom;
+          })
+          .onActionUpdate((event: GestureEvent) => {
+            if (!this.pinchZoom) {
+              return;
+            }
+            this.stripZoom = Math.min(MAX_ZOOM, Math.max(1.0, this.stripPinchBase * event.scale));
+            const zoomed: boolean = this.stripZoom > 1.0;
+            if (this.stripZoomed !== zoomed) {
+              this.stripZoomed = zoomed;
+            }
+            this.clampStripPan();
+          })
+          .onActionEnd(() => {
+            if (!this.pinchZoom) {
+              return;
+            }
+            this.multiTouch = false;
+            if (this.stripZoom < ZOOM_RESET_THRESHOLD) {
+              this.resetStripZoom();
+            } else if (this.stripZoom > 1.0 && !this.stripZoomed) {
+              this.stripZoomed = true;
+            }
+          })
+          .onActionCancel(() => {
+            this.multiTouch = false;
+          })
+      )
+    )
     // 放大后单指横向拖动：与 List 纵向滚动并行识别，横向平移、纵向继续连续翻页
     .parallelGesture(
       PanGesture({ fingers: 1, direction: PanDirection.Horizontal, distance: 5 })
@@ -1696,169 +1797,73 @@ export struct ReaderPage {
     })
   }
 
-  @Builder
-  buildContent() {
-    if (this.readMode === 0 || this.readMode === 1 || this.readMode === 2) {
-      this.buildSingleSwiper()
-    } else if (this.readMode === 3) {
-      this.buildStripList()
-    } else {
-      this.buildDualSwiper()
+  private handlePageTap(event: GestureEvent): void {
+    if (event.fingerList.length === 0 || this.readerWidth <= 0 || this.readerHeight <= 0) {
+      return;
     }
+    const vertical: boolean = this.isVerticalZones();
+    const position: number = vertical ? event.fingerList[0].localY / this.readerHeight :
+      event.fingerList[0].localX / this.readerWidth;
+    this.onZoneTap(position < 0.3 ? 0 : (position < (vertical ? 0.85 : 0.7) ? 1 : 2));
   }
 
-  // ---------- 点按区（双击缩放 + 单击分区） ----------
   @Builder
-  tapZone(w: string, h: string, zone: number) {
-    Column()
-      .width(w).height(h)
-      .hitTestBehavior(HitTestMode.Transparent)
-      .gesture(
-        GestureGroup(GestureMode.Exclusive,
-          TapGesture({ count: 2 })
-            .onAction(() => {
-              this.handleDoubleTap();
-            }),
-          TapGesture({ count: 1 })
-            .onAction(() => {
-              this.onZoneTap(zone);
-            })
-        )
+  buildPagedContent() {
+    Stack() {
+      if (this.isDual()) {
+        this.buildDualSwiper()
+      } else {
+        this.buildSingleSwiper()
+      }
+    }
+    .width('100%').height('100%')
+    // 点按与图片重试共享父容器，双指缩放仍优先于 Swiper 翻页。
+    .parallelGesture(
+      GestureGroup(GestureMode.Exclusive,
+        TapGesture({ count: 2, distanceThreshold: TAP_THRESHOLD_VP }).onAction(() => { this.handleDoubleTap(); }),
+        TapGesture({ count: 1, distanceThreshold: TAP_THRESHOLD_VP }).onAction((event: GestureEvent) => {
+          this.handlePageTap(event);
+        })
       )
-  }
-
-  @Builder
-  tapZonesContent() {
-    if (this.isVerticalZones()) {
-      // 纵向（从上至下/连续）：上=上一页，中=工具栏，下=下一页
-      Column({ space: 0 }) {
-        this.tapZone('100%', '30%', 0)
-        this.tapZone('100%', '55%', 1)
-        this.tapZone('100%', '15%', 2)
+    )
+    .onTouch((event: TouchEvent) => {
+      if (event.type === TouchType.Down) {
+        this.retryTap = false;
       }
-      .width('100%').height('100%')
-      .hitTestBehavior(HitTestMode.Transparent)
-      .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
-    } else {
-      Row({ space: 0 }) {
-        this.tapZone('30%', '100%', 0)
-        this.tapZone('40%', '100%', 1)
-        this.tapZone('30%', '100%', 2)
+      const multi: boolean = this.pinchZoom && event.touches.length > 1;
+      if (this.multiTouch !== multi) {
+        this.multiTouch = multi;
       }
-      .width('100%').height('100%')
-      .hitTestBehavior(HitTestMode.Transparent)
-      .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
-    }
-  }
-
-  @Builder
-  buildTapZones() {
-    // 连续滚动模式：List 负责纵向翻页，缩放由点按层双指手势直接改 List.scale；
-    // 翻页模式：双指手势改当前页 zoomScale，并临时禁用 Swiper 滑动。
-    if (this.isStrip()) {
-      Stack() {
-        this.tapZonesContent()
-      }
-      .width('100%').height('100%')
-      .hitTestBehavior(HitTestMode.Transparent)
-      .onTouch((event: TouchEvent) => {
-        const multi: boolean = this.pinchZoom && event.touches.length > 1;
-        if (this.multiTouch !== multi) {
-          this.multiTouch = multi;
-        }
-        if (event.type === TouchType.Down || event.type === TouchType.Move) {
-          this.stripTouchActive = true;
-          if (event.type === TouchType.Down) {
-            this.stripEdgeSettling = false;
+    })
+    .priorityGesture(
+      PinchGesture({ fingers: 2 })
+        .onActionStart(() => {
+          if (!this.pinchZoom) {
+            return;
           }
-        }
-        if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
-          this.stripTouchActive = false;
-          this.settleStripEdgePull();
-        }
-      })
-      .priorityGesture(
-        GestureGroup(GestureMode.Parallel,
-          PinchGesture({ fingers: 2 })
-            .onActionStart(() => {
-              if (!this.pinchZoom) {
-                return;
-              }
-              this.multiTouch = true;
-              this.stripPinchBase = this.stripZoom;
-            })
-            .onActionUpdate((event: GestureEvent) => {
-              if (!this.pinchZoom) {
-                return;
-              }
-              this.stripZoom = Math.min(MAX_ZOOM, Math.max(1.0, this.stripPinchBase * event.scale));
-              const zoomed: boolean = this.stripZoom > 1.0;
-              if (this.stripZoomed !== zoomed) {
-                this.stripZoomed = zoomed;
-              }
-              this.clampStripPan();
-            })
-            .onActionEnd(() => {
-              if (!this.pinchZoom) {
-                return;
-              }
-              this.multiTouch = false;
-              if (this.stripZoom < ZOOM_RESET_THRESHOLD) {
-                this.resetStripZoom();
-              } else if (this.stripZoom > 1.0 && !this.stripZoomed) {
-                this.stripZoomed = true;
-              }
-            })
-            .onActionCancel(() => {
-              this.multiTouch = false;
-            })
-        )
-      )
-      .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
-    } else {
-      Stack() {
-        this.tapZonesContent()
-      }
-      .width('100%').height('100%')
-      .hitTestBehavior(HitTestMode.Transparent)
-      // 双指开始触摸时禁用 Swiper 滑动，避免翻页手势抢占放大；缩放手势挂最上层点按层，
-      // 保证 1x 状态也能识别双指放大（Swiper 内部手势无法优先于翻页）。
-      .onTouch((event: TouchEvent) => {
-        const multi: boolean = this.pinchZoom && event.touches.length > 1;
-        if (this.multiTouch !== multi) {
-          this.multiTouch = multi;
-        }
-      })
-      .priorityGesture(
-        PinchGesture({ fingers: 2 })
-          .onActionStart(() => {
-            if (!this.pinchZoom) {
-              return;
-            }
-            this.multiTouch = true;
-            this.pinchBaseScale = this.zoomScale;
-          })
-          .onActionUpdate((event: GestureEvent) => {
-            if (!this.pinchZoom) {
-              return;
-            }
-            this.zoomScale = Math.min(MAX_ZOOM, Math.max(1.0, this.pinchBaseScale * event.scale));
-          })
-          .onActionEnd(() => {
-            if (!this.pinchZoom) {
-              return;
-            }
-            this.multiTouch = false;
-            if (this.zoomScale < ZOOM_RESET_THRESHOLD) {
-              this.resetZoom();
-            }
-          })
-          .onActionCancel(() => {
-            this.multiTouch = false;
-          })
-      )
-      .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
-    }
+          this.multiTouch = true;
+          this.pinchBaseScale = this.zoomScale;
+        })
+        .onActionUpdate((event: GestureEvent) => {
+          if (!this.pinchZoom) {
+            return;
+          }
+          this.zoomScale = Math.min(MAX_ZOOM, Math.max(1.0, this.pinchBaseScale * event.scale));
+        })
+        .onActionEnd(() => {
+          if (!this.pinchZoom) {
+            return;
+          }
+          this.multiTouch = false;
+          if (this.zoomScale < ZOOM_RESET_THRESHOLD) {
+            this.resetZoom();
+          }
+        })
+        .onActionCancel(() => {
+          this.multiTouch = false;
+        })
+    )
+    .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
   }
 
   /** 连续模式边界拉动指示器（类似下拉刷新）：随拉动距离滑入，松手达标才切章 */
@@ -1869,12 +1874,13 @@ export struct ReaderPage {
         Row({ space: 8 }) {
           SymbolGlyph(this.stripEdgeDirection < 0 ? $r('sys.symbol.arrow_down') : $r('sys.symbol.arrow_up'))
             .fontSize(18)
-            .fontColor([this.stripEdgeReady ? this.themeColor : $r('app.color.text_on_reader')])
+            .fontColor([ThemePalette.reader(this.themeColor)])
+            .fontWeight(this.stripEdgeReady ? FontWeight.Bold : FontWeight.Regular)
           Text(Translations.t(this.stripEdgeDirection < 0
             ? (this.stripEdgeReady ? 'release_prev_hint' : 'pull_prev_hint')
             : (this.stripEdgeReady ? 'release_next_hint' : 'pull_next_hint')))
             .fontSize(13)
-            .fontColor(this.stripEdgeReady ? this.themeColor : $r('app.color.text_on_reader'))
+            .fontColor(this.stripEdgeReady ? ThemePalette.reader(this.themeColor) : $r('app.color.text_on_reader'))
             .maxLines(1)
         }
         .padding({ left: 16, right: 16, top: 8, bottom: 8 })
@@ -1906,7 +1912,7 @@ export struct ReaderPage {
       Column({ space: 12 }) {
         SymbolGlyph(this.chapterEdgeHint > 0 ? $r('sys.symbol.chevron_right') : $r('sys.symbol.chevron_left'))
           .fontSize(48)
-          .fontColor([$r('app.color.text_on_reader')])
+          .fontColor([ThemePalette.reader(this.themeColor)])
         Text(Translations.t(this.chapterEdgeHint > 0 ? 'next_chapter_hint' : 'prev_chapter_hint'))
           .fontSize(15)
           .fontColor($r('app.color.text_on_reader'))
@@ -1923,152 +1929,46 @@ export struct ReaderPage {
     }
   }
 
-  @Builder
-  materialBackButton() {
-    Button({ type: ButtonType.Circle, stateEffect: true }) {
-      SymbolGlyph($r('sys.symbol.chevron_left'))
-        .fontSize(24)
-        .fontColor([$r('app.color.text_on_reader')])
-    }
-    .width(40).height(40)
-    .backgroundColor($r('app.color.reader_overlay'))
-    .shadow({ radius: 10, color: '#66000000', offsetX: 0, offsetY: 2 })
-    .onClick(() => {
-      void this.exitReader();
-    })
+  private toolbarActive(index: number): boolean {
+    // 进度面板打开时优先标记进度，自动翻页状态仍由暂停图标表达。
+    return this.showProgressPanel ? index === 2 : this.autoPlay && index === 0;
   }
 
   @Builder
   bottomTabItem(index: number, icon: Resource, label: string) {
     Column({ space: 2 }) {
       SymbolGlyph(icon)
-        .fontSize(22)
-        .fontColor([index === 2 ? $r('app.color.text_tertiary') :
-          (this.toolbarTab === index ? this.themeColor : $r('app.color.text_tertiary'))])
+        .fontSize('22vp')
+        .fontColor([ThemePalette.tabIcon(this.themeColor, this.toolbarActive(index))])
+        .fontWeight(this.toolbarActive(index) ? FontWeight.Bold : FontWeight.Regular)
       Text(label)
-        .fontSize(10)
-        .fontColor(index === 2 ? $r('app.color.text_tertiary') :
-          (this.toolbarTab === index ? this.themeColor : $r('app.color.text_tertiary')))
+        .fontSize(11).maxFontScale(1.25)
+        .fontWeight(this.toolbarActive(index) ? FontWeight.Bold : FontWeight.Regular)
+        .fontColor(this.toolbarActive(index) ? $r('app.color.text_primary') : $r('app.color.text_secondary'))
         .maxLines(1)
     }
     .width('100%').height('100%')
     .justifyContent(FlexAlign.Center)
+    .accessibilityGroup(true)
+    .accessibilityText(label)
+    .accessibilitySelected(this.toolbarActive(index))
   }
 
-  @Builder
-  progressPanel() {
-    Column({ space: 6 }) {
-      if (this.showPageInfo) {
-        Text(this.pageLabel())
-          .fontSize(13).fontColor($r('app.color.text_on_reader'))
-          .width('100%').textAlign(TextAlign.Center)
-      }
-      Slider({
-        value: this.currentIndex,
-        min: 0,
-        max: Math.max((this.isStrip() ? this.stripTotalCount() : this.images.length) - 1, 1),
-        step: 1,
-        style: SliderStyle.OutSet
-      })
-      .selectedColor(this.themeColor)
-      .trackColor($r('app.color.reader_slider_track'))
-      .width('100%')
-      .onChange((value: number, mode: SliderChangeMode) => {
-        if (mode === SliderChangeMode.Begin || mode === SliderChangeMode.Moving) {
-          this.sliderDragging = true;
-        }
-        this.navigateToIndex(Math.floor(value), true);
-        if (mode === SliderChangeMode.End || mode === SliderChangeMode.Click) {
-          this.sliderDragging = false;
-        }
-      })
-      // 进度条下方：上一章 / 下一章快捷切换
-      Row({ space: 12 }) {
-        Button(Translations.t('prev_chapter'))
-          .layoutWeight(1)
-          .height(36)
-          .fontSize(13)
-          .fontColor($r('app.color.text_on_reader'))
-          .backgroundColor($r('app.color.reader_overlay_button'))
-          .borderRadius(18)
-          .enabled(this.prevChapterOrder() > 0 && !this.loadingChapter)
-          .opacity(this.prevChapterOrder() > 0 && !this.loadingChapter ? 1 : 0.4)
-          .onClick(() => {
-            const order: number = this.prevChapterOrder();
-            if (order > 0) {
-              this.loadChapter(order, true);
-            }
-          })
-          .id('progressPrevChapter')
-        Button(Translations.t('next_chapter'))
-          .layoutWeight(1)
-          .height(36)
-          .fontSize(13)
-          .fontColor($r('app.color.text_on_reader'))
-          .backgroundColor($r('app.color.reader_overlay_button'))
-          .borderRadius(18)
-          .enabled(this.nextChapterOrder() > 0 && !this.loadingChapter)
-          .opacity(this.nextChapterOrder() > 0 && !this.loadingChapter ? 1 : 0.4)
-          .onClick(() => {
-            const order: number = this.nextChapterOrder();
-            if (order > 0) {
-              this.loadChapter(order, false);
-            }
-          })
-          .id('progressNextChapter')
-      }
-      .width('100%')
-      .margin({ top: 2 })
-    }
-    .width('100%')
-    .padding({ left: 16, right: 16, top: 10, bottom: 10 })
-    .backgroundColor(Color.Transparent)
-    .borderRadius(16)
+  private seekPage(index: number, mode: SliderChangeMode): void {
+    this.sliderDragging = mode === SliderChangeMode.Begin || mode === SliderChangeMode.Moving;
+    this.navigateToIndex(index);
   }
 
   @Builder
   buildToolbar() {
     Column({ space: 0 }) {
-      // 顶部：渐变阴影 + 材质返回按钮 + 漫画/章节标题
-      Stack({ alignContent: Alignment.Top }) {
-        Column()
-          .width('100%')
-          .height(160)
-          .linearGradient({
-            angle: 180,
-            colors: [['#D9000000', 0.0], ['#66000000', 0.55], ['#00000000', 1.0]]
-          })
-          .hitTestBehavior(HitTestMode.None)
-
-        Row({ space: 8 }) {
-          this.materialBackButton()
-          Column({ space: 2 }) {
-            Text(this.title)
-              .fontSize(15)
-              .fontWeight(FontWeight.Medium)
-              .fontColor($r('app.color.text_on_reader'))
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .width('100%')
-            if (this.chapters.length > 0 && this.currentChapterTitle().length > 0) {
-              Text(this.currentChapterTitle())
-                .fontSize(11)
-                .fontColor($r('app.color.reader_text_secondary'))
-                .maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-                .width('100%')
-            }
-          }
-          .layoutWeight(1)
-          .alignItems(HorizontalAlign.Start)
-        }
-        .width('100%')
-        // 阅读器隐藏状态栏后 topAvoid 可能为 0，仍需给状态栏/摄像头区域留出安全距离
-        .padding({ left: 12, right: 12, top: Math.max(this.topAvoid, 34) + 10 })
-        .alignItems(VerticalAlign.Center)
-      }
-      .width('100%')
-      .height(160)
+      ReaderTopBar({
+        title: this.title,
+        chapterTitle: this.chapters.length > 0 ? this.currentChapterTitle() : '',
+        compact: this.compactTools,
+        topAvoid: this.topAvoid,
+        onExit: () => { void this.exitReader(); }
+      })
 
       Blank().layoutWeight(1)
         .onClick(() => {
@@ -2078,7 +1978,22 @@ export struct ReaderPage {
         })
 
       if (this.showProgressPanel) {
-        this.progressPanel()
+        ReaderProgressPanel({
+          compact: this.compactTools,
+          pageText: this.showPageInfo ? this.pageLabel() : '',
+          pageIndex: this.currentIndex,
+          pageCount: this.isStrip() ? this.stripTotalCount() : this.images.length,
+          showChapterControls: this.chapters.length > 1,
+          canGoBack: !this.loadingChapter && this.prevChapterOrder() > 0,
+          canGoForward: !this.loadingChapter && this.nextChapterOrder() > 0,
+          onSeek: (index: number, mode: SliderChangeMode) => { this.seekPage(index, mode); },
+          onChapter: (previous: boolean) => {
+            const order: number = previous ? this.prevChapterOrder() : this.nextChapterOrder();
+            if (order > 0 && !this.loadingChapter) {
+              void this.loadChapter(order, previous);
+            }
+          }
+        })
       }
 
       // 底部系统 TabBar：自动翻页 / 章节 / 进度 / 设置
@@ -2099,17 +2014,14 @@ export struct ReaderPage {
             Column()
           }.tabBar(this.bottomTabItem(3, $r('sys.symbol.gearshape'), Translations.t('tab_settings')))
         }
-        .height(92)
+        .height(this.compactTools ? 76 : 92)
         .margin({ bottom: this.bottomAvoid })
         .barPosition(BarPosition.End)
         .barOverlap(true)
         .vertical(false)
         .barFloatingStyle({
           barBottomMargin: 12,
-          systemMaterialEffect: {
-            materialType: hdsMaterial.MaterialType.IMMERSIVE,
-            materialLevel: hdsMaterial.MaterialLevel.EXQUISITE
-          }
+          systemMaterialEffect: NativeMaterial.tabs()
         })
         .backgroundColor(Color.Transparent)
         .onTabBarClick((index: number) => {
@@ -2117,7 +2029,7 @@ export struct ReaderPage {
         })
       }
       .width('100%')
-      .height(92)
+      .height(this.compactTools ? 76 : 92)
     }
     .width('100%').height('100%')
     .clip(false)
@@ -2125,283 +2037,57 @@ export struct ReaderPage {
   }
 
   // ---------- bindSheet：设置 / 章节 ----------
-  private readModeLabels(): string[] {
-    const keys: string[] = ['mode_ltr', 'mode_rtl', 'mode_ttb', 'mode_continuous', 'mode_dual', 'mode_dual_rtl'];
-    const labels: string[] = [];
-    for (let i = 0; i < keys.length; i++) {
-      labels.push(Translations.t(keys[i]));
+  private onReadingChange(change: ReadingChange): void {
+    if (change === ReadingChange.Mode) {
+      if (this.isStrip()) {
+        this.currentIndex = this.localPageIndex();
+      }
+      this.clearStripAnchorTimers();
+      this.stripGuard = false;
     }
-    return labels;
-  }
-
-  private imageLayoutLabels(): string[] {
-    const keys: string[] = ['layout_contain', 'layout_fill', 'layout_cover'];
-    const labels: string[] = [];
-    for (let i = 0; i < keys.length; i++) {
-      labels.push(Translations.t(keys[i]));
+    this.syncReadingConfig();
+    switch (change) {
+      case ReadingChange.Mode:
+        this.zoomScale = 1.0;
+        this.resetStripZoom();
+        this.refreshDataSources();
+        if (this.isStrip()) {
+          // 翻页切到连续模式时先恢复当前段，再锚定当前页和预载后续章节。
+          this.stripSegments = [new StripSegment(this.currentChapterOrder, 0, this.images)];
+          this.stripAppending = false;
+          this.stripAnchor(this.currentIndex);
+          void this.preloadNextChapters();
+        }
+        break;
+      case ReadingChange.Volume:
+        this.updateVolumeKeySubscription();
+        break;
+      case ReadingChange.Screen:
+        this.setKeepScreenOn(this.keepScreenOn);
+        break;
+      case ReadingChange.PreloadCount:
+        this.evictPreloadCache();
+        void this.preloadNextChapters();
+        break;
+      case ReadingChange.Preload:
+        void this.preloadNextChapters();
+        break;
+      case ReadingChange.Interval:
+        this.restartAutoPlayIfOn();
+        break;
+      default:
+        break;
     }
-    return labels;
-  }
-
-  private imageQualityLabels(): string[] {
-    return [
-      Translations.t('quality_original'),
-      Translations.t('quality_high'),
-      Translations.t('quality_medium')
-    ];
-  }
-
-  private preloadCountLabels(): string[] {
-    return [Translations.t('preload_one'), Translations.t('preload_two')];
-  }
-
-  private autoPageTimeLabels(): string[] {
-    const labels: string[] = [];
-    for (let i = 0; i < AUTO_TIMES.length; i++) {
-      labels.push(`${AUTO_TIMES[i]}${Translations.t('seconds_suffix')}`);
-    }
-    return labels;
-  }
-
-
-  /** 分组标题（bg_page 垫底，随列表滚动） */
-  @Builder
-  groupHeader(title: string) {
-    Text(title)
-      .fontSize(13)
-      .fontColor($r('app.color.text_secondary'))
-      .width('100%')
-      .padding({ left: 4, top: 16, bottom: 8 })
-      .backgroundColor($r('app.color.bg_page'))
   }
 
   @Builder
   settingsSheetContent() {
-    Column({ space: 0 }) {
-      // 分组间距 = List space 8 + groupHeader top padding 16 = 24vp（与设置页一致）
-      List({ space: 8 }) {
-        ListItemGroup({ header: this.groupHeader(Translations.t('section_turn_method')) }) {
-          SettingSelect({
-            corner: SettingCorner.ALL,
-            icon: $r('sys.symbol.arrowshape_turn_up_left'),
-            title: Translations.t('reading_mode'),
-            options: this.readModeLabels(),
-            selectedIndex: this.readMode,
-            onSelect: (index: number) => {
-              this.readMode = index;
-              this.zoomScale = 1.0;
-              this.resetStripZoom();
-              this.refreshDataSources();
-              if (this.isStrip()) {
-                // 从翻页/双页切到连续模式时 stripSegments 可能为空；
-                // 先用当前章补齐，否则 appendNextStripChapter 永远返回 -1（无法自动拼接下一章）。
-                this.stripSegments = [new StripSegment(this.currentChapterOrder, 0, this.images)];
-                this.stripAppending = false;
-                // 切到连续模式：START 对齐 + 重校 + 屏蔽瞬时索引（新 List 挂载期间防污染）
-                this.stripAnchor(this.currentIndex);
-                void this.preloadNextChapters();
-              }
-              ReadingConfig.readMode = index;
-              ReadingConfig.saveAll();
-            }
-          })
-        }
-        .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM])
-
-        ListItemGroup({ header: this.groupHeader(Translations.t('section_turn_control')) }) {
-          SettingSwitch({
-            corner: SettingCorner.FIRST,
-            icon: $r('sys.symbol.hand_tap'),
-            title: Translations.t('tap_turn_page'),
-            isOn: this.tapTurnPage,
-            onToggle: (v: boolean) => {
-              this.tapTurnPage = v;
-              ReadingConfig.tapTurnPage = v;
-              ReadingConfig.saveAll();
-            }
-          })
-          SettingSwitch({
-            corner: SettingCorner.MIDDLE,
-            icon: $r('sys.symbol.arrowshape_turn_up_left'),
-            title: Translations.t('invert_tap'),
-            isOn: this.invertTap,
-            onToggle: (v: boolean) => {
-              this.invertTap = v;
-              ReadingConfig.invertTap = v;
-              ReadingConfig.saveAll();
-            }
-          })
-          SettingSwitch({
-            corner: SettingCorner.LAST,
-            icon: $r('sys.symbol.speaker_wave_2'),
-            title: Translations.t('volume_key'),
-            isOn: this.volumeKeyTurnPage,
-            onToggle: (v: boolean) => {
-              this.volumeKeyTurnPage = v;
-              ReadingConfig.volumeKeyTurnPage = v;
-              ReadingConfig.saveAll();
-              this.updateVolumeKeySubscription();
-            }
-          })
-        }
-        .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM])
-        .divider({ strokeWidth: 0.5, color: $r('app.color.divider')})
-
-        ListItemGroup({ header: this.groupHeader(Translations.t('section_display')) }) {
-          SettingSwitch({
-            corner: SettingCorner.FIRST,
-            icon: $r('sys.symbol.brightness'),
-            title: Translations.t('keep_screen_on'),
-            isOn: this.keepScreenOn,
-            onToggle: (v: boolean) => {
-              this.keepScreenOn = v;
-              ReadingConfig.keepScreenOn = v;
-              ReadingConfig.saveAll();
-              this.setKeepScreenOn(v);
-            }
-          })
-          SettingSwitch({
-            corner: SettingCorner.MIDDLE,
-            icon: $r('sys.symbol.play'),
-            title: Translations.t('page_animation'),
-            isOn: this.pageAnimation,
-            onToggle: (v: boolean) => {
-              this.pageAnimation = v;
-              ReadingConfig.pageAnimation = v;
-              ReadingConfig.saveAll();
-            }
-          })
-          SettingSwitch({
-            corner: SettingCorner.LAST,
-            icon: $r('sys.symbol.info_circle'),
-            title: Translations.t('show_page_info'),
-            isOn: this.showPageInfo,
-            onToggle: (v: boolean) => {
-              this.showPageInfo = v;
-              ReadingConfig.showPageInfo = v;
-              ReadingConfig.saveAll();
-            }
-          })
-        }
-        .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM])
-        .divider({ strokeWidth: 0.5, color: $r('app.color.divider')})
-
-        ListItemGroup({ header: this.groupHeader(Translations.t('section_zoom')) }) {
-          SettingSwitch({
-            corner: SettingCorner.FIRST,
-            icon: $r('sys.symbol.magnifyingglass'),
-            title: Translations.t('double_tap_zoom'),
-            isOn: this.doubleTapZoom,
-            onToggle: (v: boolean) => {
-              this.doubleTapZoom = v;
-              ReadingConfig.doubleTapZoom = v;
-              ReadingConfig.saveAll();
-            }
-          })
-          SettingSwitch({
-            corner: SettingCorner.LAST,
-            icon: $r('sys.symbol.hand_raised_fingers_spread'),
-            title: Translations.t('pinch_zoom'),
-            isOn: this.pinchZoom,
-            onToggle: (v: boolean) => {
-              this.pinchZoom = v;
-              ReadingConfig.pinchZoom = v;
-              ReadingConfig.saveAll();
-            }
-          })
-        }
-        .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM])
-        .divider({ strokeWidth: 0.5, color: $r('app.color.divider')})
-
-        ListItemGroup({ header: this.groupHeader(Translations.t('section_preload')) }) {
-          SettingSwitch({
-            corner: SettingCorner.FIRST,
-            icon: $r('sys.symbol.rectangle_stack'),
-            title: Translations.t('auto_preload_next'),
-            isOn: this.autoPreloadNext,
-            onToggle: (v: boolean) => {
-              this.autoPreloadNext = v;
-              ReadingConfig.autoPreloadNext = v;
-              ReadingConfig.saveAll();
-              void this.preloadNextChapters();
-            }
-          })
-          SettingSelect({
-            corner: SettingCorner.LAST,
-            icon: $r('sys.symbol.list_number'),
-            title: Translations.t('preload_chapter_count'),
-            options: this.preloadCountLabels(),
-            selectedIndex: this.preloadChapterCount - 1,
-            onSelect: (index: number) => {
-              this.preloadChapterCount = index + 1;
-              ReadingConfig.preloadChapterCount = this.preloadChapterCount;
-              ReadingConfig.saveAll();
-              this.evictPreloadCache();
-              void this.preloadNextChapters();
-            }
-          })
-        }
-        .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM])
-        .divider({ strokeWidth: 0.5, color: $r('app.color.divider')})
-
-        ListItemGroup({ header: this.groupHeader(Translations.t('section_image')) }) {
-          SettingSelect({
-            corner: SettingCorner.FIRST,
-            icon: $r('sys.symbol.camera'),
-            title: Translations.t('image_quality'),
-            options: this.imageQualityLabels(),
-            selectedIndex: this.imageQuality,
-            onSelect: (index: number) => {
-              this.imageQuality = index;
-              ReadingConfig.imageQuality = index;
-              ReadingConfig.saveAll();  // 触发 AppStorage 同步 → ReaderImage 重载
-            }
-          })
-          SettingSelect({
-            corner: SettingCorner.LAST,
-            icon: $r('sys.symbol.square_grid_2x2'),
-            title: Translations.t('image_layout'),
-            options: this.imageLayoutLabels(),
-            selectedIndex: this.imageLayout,
-            onSelect: (index: number) => {
-              this.imageLayout = index;
-              ReadingConfig.imageLayout = index;
-              ReadingConfig.saveAll();
-            }
-          })
-        }
-        .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM])
-        .divider({ strokeWidth: 0.5, color: $r('app.color.divider')})
-
-        ListItemGroup({ header: this.groupHeader(Translations.t('section_auto')) }) {
-          SettingSelect({
-            corner: SettingCorner.ALL,
-            icon: $r('sys.symbol.timer'),
-            title: Translations.t('auto_page_interval'),
-            options: this.autoPageTimeLabels(),
-            selectedIndex: AUTO_TIMES.indexOf(this.autoPageTime),
-            onSelect: (index: number) => {
-              this.autoPageTime = AUTO_TIMES[index];
-              ReadingConfig.autoPageTime = this.autoPageTime;
-              ReadingConfig.saveAll();
-              this.restartAutoPlayIfOn();
-            }
-          })
-        }
-        .padding({bottom: 24})
-        .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM])
-      }
-      .scrollBar(BarState.Off)
-      .edgeEffect(EdgeEffect.Spring)
-      .width('100%')
-      .layoutWeight(1)
-      .padding({ left: 16, right: 16})
-      .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM])
-    }
-    .width('100%')
-    .height('100%')
+    ReadingOptionsList({
+      inSheet: true,
+      onChanged: (change: ReadingChange) => { this.onReadingChange(change); }
+    })
     .id('settingsSheet')
-    .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM])
+
   }
 
   @Builder
@@ -2418,9 +2104,11 @@ export struct ReaderPage {
           ForEach(this.chapters, (chapter: Chapter) => {
             GridItem() {
               Text(chapter.title.length > 0 ? chapter.title : `${chapter.order}`)
-                .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM])
+
                 .fontSize(13)
-                .fontColor(chapter.order === this.currentChapterOrder ? this.themeColor : $r('app.color.text_primary'))
+                .accessibilitySelected(chapter.order === this.currentChapterOrder)
+                  .fontWeight(chapter.order === this.currentChapterOrder ? FontWeight.Bold : FontWeight.Regular)
+                  .fontColor(chapter.order === this.currentChapterOrder ? ThemePalette.link(this.themeColor) : $r('app.color.text_primary'))
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
                 .width('100%')
@@ -2437,18 +2125,24 @@ export struct ReaderPage {
                   }
                 })
             }
-            .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
+            .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
+
             .id('chapterItem' + chapter.id)
           }, (chapter: Chapter) => `${chapter.id}-${chapter.order}`)
         }
-        .columnsTemplate('1fr 1fr 1fr')
+        .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
+        .columnsTemplate(this.gridColumns)
+        .onAreaChange((_old: Area, area: Area) => {
+          this.gridColumns = ContentLayout.template(Number(area.width),
+            this.getUIContext().fp2px(16) / this.getUIContext().vp2px(16));
+        })
         .columnsGap(8)
         .rowsGap(8)
         .width('100%')
         .height('100%')
         .scrollBar(BarState.Off)
         .edgeEffect(EdgeEffect.Spring)
-        .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
+
         .padding({ left: 16, right: 16, bottom: 24 })
       }
     }
@@ -2471,10 +2165,9 @@ export struct ReaderPage {
       Stack({ alignContent: Alignment.Top }) {
         if (this.isStrip()) {
           this.stripEdgePullIndicator()
-        }
-        this.buildContent()
-        this.buildTapZones()
-        if (!this.isStrip()) {
+          this.buildStripList()
+        } else {
+          this.buildPagedContent()
           this.chapterEdgeHintOverlay()
         }
         if (this.images.length === 0 && this.chapterError) {
@@ -2538,6 +2231,8 @@ export struct ReaderPage {
       .clip(false)
       // 记录视口宽度：连续模式放大后据此限制横向平移范围（旋转/分屏时同步更新）
       .onAreaChange((_old: Area, area: Area) => {
+        this.readerHeight = Number.parseFloat(area.height.toString());
+        this.compactTools = this.readerHeight > 0 && this.readerHeight < 480;
         const w: number = Number.parseFloat(area.width.toString());
         if (w > 0) {
           this.readerWidth = w;
@@ -2546,9 +2241,10 @@ export struct ReaderPage {
       })
       .bindSheet($$this.showSheet, this.sheetContent(), {
         // 平板横屏窗口宽 ≥840vp 时默认非底部样式，detents 不生效 → 显式底部样式（与详情页一致）
+        systemMaterial: this.sheetMaterial,
+        blurStyle: this.sheetMaterial === undefined ? BlurStyle.COMPONENT_THICK : undefined,
         preferType: SheetType.BOTTOM,
         detents: [SheetSize.MEDIUM, SheetSize.LARGE],
-        blurStyle: BlurStyle.COMPONENT_THICK,
         showClose: true,
         title:{title: this.sheetMode === 'chapters' ? Translations.t('select_chapter') : Translations.t('reading_settings'),},
         dragBar: true,
@@ -2560,10 +2256,7 @@ export struct ReaderPage {
         onDisappear: () => {
           this.showSheet = false;
           this.updateVolumeKeySubscription();
-        },
-        systemMaterial: new uiMaterial.ImmersiveMaterial({
-          style: uiMaterial.ImmersiveStyle.ULTRA_THIN,
-        })
+        }
       })
     }
     .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])

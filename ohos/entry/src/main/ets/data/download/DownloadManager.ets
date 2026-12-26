@@ -32,6 +32,7 @@ const PUBLIC_ROOT_TIMEOUT = 6000;
 const DETAIL_SUBDIR = 'detail';
 /** 章节级并发上限：章内页串行，最多同时跑两章 */
 const MAX_ACTIVE = 2;
+const NETWORK_RECHECK_MS = 1500;
 /** 落盘 JPEG 质量：下载时已反打乱，阅读端直接解码，取接近原图的质量 */
 const PACK_QUALITY = 92;
 /** 实况窗进度发布节流（毫秒）：dataTransfer 长时任务 10 分钟内必须有进度更新，2s 节流足够 */
@@ -50,6 +51,11 @@ export class DownloadManager {
   private static listeners: Array<() => void> = [];
   private static bgStarted: boolean = false;
   private static bgStarting: boolean = false;
+  private static bgStopping: boolean = false;
+  private static checkingNetwork: boolean = false;
+  private static networkTimer: number = -1;
+  private static waitingForNetwork: boolean = false;
+  private static migrationDeferred: boolean = false;
   private static notificationId: number = -1;
   private static wantAgentObj: WantAgent | null = null;
   private static lastPublishAt: number = 0;
@@ -69,6 +75,14 @@ export class DownloadManager {
     DownloadManager.ctx = context;
     DownloadManager.legacyRoot = `${context.filesDir}/${ROOT_DIR}`;
     DownloadManager.filesRoot = DownloadManager.legacyRoot;
+    // 恢复已授权目录后再启动队列，冷启动不依赖前后台切换或再次弹出选择器。
+    const saved: string = await Settings.getString(SettingsKeys.DOWNLOAD_ROOT_URI, '');
+    if (saved.length > 0) {
+      const path: string = DownloadManager.trimSlash(DownloadManager.uriToPath(saved));
+      if (path.length > 0 && DownloadManager.localExists(path)) {
+        DownloadManager.filesRoot = path;
+      }
+    }
     await Database.requeueInterruptedDownloads();
     const all: ChapterTask[] = await Database.queryAllChapterTasks();
     for (const task of all) {
@@ -90,7 +104,7 @@ export class DownloadManager {
     if (!DownloadManager.initialized || DownloadManager.ctx === null ||
       DownloadManager.publicRootBusy ||
       DownloadManager.publicRootTries >= DownloadManager.PUBLIC_ROOT_MAX_TRIES ||
-      DownloadManager.usingPublicRoot()) {
+      (DownloadManager.usingPublicRoot() && DownloadManager.publicRootTries > 0)) {
       return;
     }
     DownloadManager.publicRootBusy = true;
@@ -167,12 +181,13 @@ export class DownloadManager {
    */
   private static async setupPublicRootThenMigrate(): Promise<void> {
     try {
-      await DownloadManager.setupPublicRoot();
+      if (!DownloadManager.usingPublicRoot()) {
+        await DownloadManager.setupPublicRoot();
+      }
       if (DownloadManager.usingPublicRoot()) {
-        Logger.info(TAG, `download root = public: ${DownloadManager.filesRoot}`);
+        Logger.info(TAG, 'download root = public');
         try {
           await DownloadManager.migrateLegacy();
-          Logger.info(TAG, 'legacy download dir migrated');
         } catch (e) {
           Logger.warn(TAG, `migrate legacy failed: ${Logger.describe(e)}`);
         }
@@ -188,16 +203,6 @@ export class DownloadManager {
 
   private static async setupPublicRoot(): Promise<void> {
     try {
-      const saved: string = await Settings.getString(SettingsKeys.DOWNLOAD_ROOT_URI, '');
-      if (saved.length > 0) {
-        const path: string = DownloadManager.uriToPath(saved);
-        const exists: boolean = path.length > 0 && DownloadManager.localExists(path);
-        Logger.info(TAG, `saved root: uri=${saved} path=${path} exists=${exists}`);
-        if (exists) {
-          DownloadManager.filesRoot = DownloadManager.trimSlash(path);
-          return;
-        }
-      }
       const uri: string = await DownloadManager.requestDownloadDir();
       if (uri.length === 0) {
         Logger.warn(TAG, 'picker returned empty uri');
@@ -294,50 +299,80 @@ export class DownloadManager {
     } catch (e) {
       return;
     }
+    DownloadManager.migrationDeferred = false;
+    let complete: boolean = true;
     for (const name of names) {
       if (name === DETAIL_SUBDIR) {
         continue;
       }
       const src: string = `${legacy}/${name}`;
-      const dst: string = `${DownloadManager.filesRoot}/${name}`;
-      try {
-        DownloadManager.ensureDir(DownloadManager.filesRoot);
-        if (DownloadManager.localExists(dst)) {
-          DownloadManager.copyTree(src, dst);
-          DownloadManager.removePathQuiet(src);
-        } else {
-          fs.renameSync(src, dst);
-        }
-      } catch (e) {
+      if (Array.from(DownloadManager.active.values()).some((task: ChapterTask) => task.localDir === src)) {
+        DownloadManager.migrationDeferred = true;
+        complete = false;
+        continue;
+      }
+      const dst: string = DownloadManager.filesRoot + '/' + name;
+      DownloadManager.ensureDir(DownloadManager.filesRoot);
+      let copied: boolean = false;
+      if (DownloadManager.localExists(dst)) {
+        copied = DownloadManager.copyTree(src, dst);
+      } else {
         try {
-          DownloadManager.copyTree(src, dst);
-          DownloadManager.removePathQuiet(src);
-        } catch (e2) {
-          Logger.warn(TAG, `migrate ${name} failed: ${Logger.describe(e2)}`);
+          fs.renameSync(src, dst);
+        } catch (e) {
+          // 跨卷移动可能失败，回退逐文件复制。
+          copied = DownloadManager.copyTree(src, dst);
         }
+      }
+      // 任一子项复制失败都要保留原目录，供下次启动重试。
+      if (copied) {
+        DownloadManager.removePathQuiet(src);
+      } else if (DownloadManager.localExists(src)) {
+        complete = false;
       }
       // 让出事件循环，避免大目录迁移时同步 IO 卡死 UI
       await new Promise<void>((resolve: () => void) => {
         setTimeout(resolve, 0);
       });
     }
+    Logger.info(TAG, complete ? 'legacy download dir migrated' : 'legacy download dir partially retained');
   }
 
-  /** 目录树拷贝（文件级 copyFileSync；目标已存在的文件覆盖为旧副本，内容同 URL 同名） */
-  private static copyTree(src: string, dst: string): void {
-    const st: fs.Stat = fs.statSync(src);
-    if (st.isDirectory()) {
-      DownloadManager.ensureDir(dst);
-      const children: string[] = fs.listFileSync(src);
-      for (const child of children) {
-        DownloadManager.copyTree(`${src}/${child}`, `${dst}/${child}`);
+  /** 用临时文件写入迁移副本，成功后原子替换。文件与目录冲突时保留源数据。 */
+  private static copyTree(src: string, dst: string): boolean {
+    try {
+      const st: fs.Stat = fs.statSync(src);
+      if (st.isDirectory()) {
+        if (!DownloadManager.localExists(dst)) {
+          fs.mkdirSync(dst, true);
+        }
+        const children: string[] = fs.listFileSync(src);
+        if (!fs.statSync(dst).isDirectory()) {
+          return false;
+        }
+        for (const child of children) {
+          if (!DownloadManager.copyTree(src + '/' + child, dst + '/' + child)) {
+            return false;
+          }
+        }
+      } else {
+        if (DownloadManager.localExists(dst) && !fs.statSync(dst).isFile()) {
+          return false;
+        }
+        const tmp: string = dst + '.migration.tmp';
+        try {
+          fs.copyFileSync(src, tmp);
+          fs.renameSync(tmp, dst);
+        } finally {
+          if (DownloadManager.localExists(tmp)) {
+            fs.unlinkSync(tmp);
+          }
+        }
       }
-    } else {
-      const idx: number = dst.lastIndexOf('/');
-      if (idx > 0) {
-        DownloadManager.ensureDir(dst.substring(0, idx));
-      }
-      fs.copyFileSync(src, dst);
+      return true;
+    } catch (e) {
+      Logger.exception(TAG, 'copyTree failed, keeping original', e);
+      return false;
     }
   }
 
@@ -442,6 +477,7 @@ export class DownloadManager {
     }
     for (const task of DownloadManager.queue) {
       if (task.chapterId === chapterId && task.comicId === comicId) {
+        DownloadManager.queue = DownloadManager.queue.filter((queued: ChapterTask) => queued !== task);
         task.status = ChapterDlStatus.PAUSED;
         await Database.updateChapterTask(task);
         DownloadManager.notify();
@@ -456,9 +492,16 @@ export class DownloadManager {
     }
   }
 
-  /** 继续/重试单章（PAUSED、FAILED 均可），已下载页面按文件存在直接跳过 */
+  /** 继续/重试单章，已下载页面按文件存在跳过 */
   static async resume(chapterId: string, comicId: string): Promise<void> {
-    if (DownloadManager.active.has(DownloadManager.taskKey(chapterId, comicId))) {
+    const running: ChapterTask | undefined = DownloadManager.active.get(DownloadManager.taskKey(chapterId, comicId));
+    if (running !== undefined) {
+      if (running.status === ChapterDlStatus.PAUSED) {
+        // 等当前页落盘和 runner 退出，再进入队列，避免两个 runner 同时写临时文件。
+        running.status = ChapterDlStatus.QUEUED;
+        await Database.updateChapterTask(running);
+        DownloadManager.notify();
+      }
       return;
     }
     const stored: ChapterTask | null = await Database.queryChapterTask(chapterId, comicId);
@@ -547,17 +590,18 @@ export class DownloadManager {
     if (photoId.length === 0) {
       return '';
     }
+    const name: string = DownloadManager.pageFileName(url);
+    return name.length > 0 ? root + '/' + photoId + '/' + name : '';
+  }
+
+  private static pageFileName(url: string): string {
     const q: number = url.indexOf('?');
     let name: string = q >= 0 ? url.substring(0, q) : url;
     const slash: number = name.lastIndexOf('/');
     if (slash >= 0) {
       name = name.substring(slash + 1);
     }
-    name = DownloadManager.sanitize(name);
-    if (name.length === 0) {
-      return '';
-    }
-    return `${root}/${photoId}/${name}`;
+    return DownloadManager.sanitize(name);
   }
 
   static localExists(path: string): boolean {
@@ -752,12 +796,14 @@ export class DownloadManager {
           break;
         }
         const url: string = urls[i];
-        const dest: string = DownloadManager.localPathFor(url);
+        const pageName: string = DownloadManager.pageFileName(url);
+        const dest: string = pageName.length > 0 ? task.localDir + '/' + pageName : '';
         // 已存在（含迁移窗口期还在旧沙箱根的同名文件）直接跳过，避免重复下载
-        let ok: boolean = dest.length > 0 && (await DownloadManager.localHit(url)).length > 0;
+        let ok: boolean = dest.length > 0 &&
+          (await DownloadManager.existsAsync(dest) || (await DownloadManager.localHit(url)).length > 0);
         if (!ok && dest.length > 0) {
           ok = await DownloadManager.savePage(url, dest);
-          if (!ok) {
+          if (!ok && task.status === ChapterDlStatus.RUNNING && await Network.isOnline()) {
             ok = await DownloadManager.savePage(url, dest);
           }
         }
@@ -766,7 +812,7 @@ export class DownloadManager {
           Logger.warn(TAG, `page failed: ch=${task.chapterId} idx=${i}`);
           break;
         }
-        if (task.progress !== i + 1) {
+        if (task.progress < i + 1) {
           task.progress = i + 1;
           await Database.updateChapterTask(task);
         }
@@ -775,15 +821,25 @@ export class DownloadManager {
       }
       if (task.status === ChapterDlStatus.RUNNING || task.status === ChapterDlStatus.PAUSED) {
         if (task.status === ChapterDlStatus.RUNNING) {
-          task.status = failed ? ChapterDlStatus.FAILED : ChapterDlStatus.DONE;
+          if (failed) {
+            const online: boolean = await Network.isOnline();
+            if (task.status === ChapterDlStatus.RUNNING) {
+              task.status = online ? ChapterDlStatus.FAILED : ChapterDlStatus.QUEUED;
+            }
+          } else {
+            task.status = ChapterDlStatus.DONE;
+          }
         }
         await Database.updateChapterTask(task);
       }
     } catch (e) {
       Logger.error(TAG, `run chapter failed: ${task.chapterId} ${Logger.describe(e)}`);
       if (task.status === ChapterDlStatus.RUNNING) {
-        task.status = ChapterDlStatus.FAILED;
-        await Database.updateChapterTask(task);
+        const online: boolean = await Network.isOnline();
+        if (task.status === ChapterDlStatus.RUNNING) {
+          task.status = online ? ChapterDlStatus.FAILED : ChapterDlStatus.QUEUED;
+          await Database.updateChapterTask(task);
+        }
       } else if (task.status === ChapterDlStatus.PAUSED) {
         await Database.updateChapterTask(task);
       }
@@ -831,12 +887,15 @@ export class DownloadManager {
   }
 
   private static async fetchImage(url: string): Promise<Uint8Array | null> {
+    if (!await Network.isOnline()) {
+      return null;
+    }
     const headers: Record<string, string> = JmImage.imgHeaders();
     let bytes: Uint8Array | null = await Network.getBytes(url, headers);
     if (bytes !== null && bytes.length > 0 && !JmImage.looksLikeImage(bytes)) {
       bytes = null;
     }
-    if ((bytes === null || bytes.length === 0) && DownloadManager.ctx !== null) {
+    if ((bytes === null || bytes.length === 0) && DownloadManager.ctx !== null && await Network.isOnline()) {
       try {
         bytes = await Network.getBytesViaDownload(url, headers, DownloadManager.ctx);
       } catch (e) {
@@ -853,6 +912,50 @@ export class DownloadManager {
   }
 
   private static pump(): void {
+    if (DownloadManager.checkingNetwork || DownloadManager.active.size >= MAX_ACTIVE) {
+      return;
+    }
+    if (DownloadManager.queue.length === 0) {
+      if (DownloadManager.networkTimer >= 0) {
+        clearTimeout(DownloadManager.networkTimer);
+        DownloadManager.networkTimer = -1;
+      }
+      DownloadManager.waitingForNetwork = false;
+      DownloadManager.maybeStopBg();
+      return;
+    }
+    if (DownloadManager.networkTimer >= 0) {
+      clearTimeout(DownloadManager.networkTimer);
+      DownloadManager.networkTimer = -1;
+    }
+    DownloadManager.checkingNetwork = true;
+    Network.isOnline().then((online: boolean) => {
+      DownloadManager.checkingNetwork = false;
+      if (DownloadManager.queue.length === 0) {
+        DownloadManager.pump();
+        return;
+      }
+      if (!online) {
+        if (!DownloadManager.waitingForNetwork) {
+          DownloadManager.waitingForNetwork = true;
+          Logger.info(TAG, 'waiting for default network');
+        }
+        DownloadManager.networkTimer = setTimeout(() => {
+          DownloadManager.networkTimer = -1;
+          DownloadManager.pump();
+        }, NETWORK_RECHECK_MS);
+        return;
+      }
+      if (DownloadManager.waitingForNetwork) {
+        DownloadManager.waitingForNetwork = false;
+        Logger.info(TAG, 'default network restored, resuming queue');
+      }
+      DownloadManager.ensureBg();
+      DownloadManager.runQueue();
+    });
+  }
+
+  private static runQueue(): void {
     while (DownloadManager.active.size < MAX_ACTIVE && DownloadManager.queue.length > 0) {
       const next: ChapterTask | undefined = DownloadManager.queue.shift();
       if (next === undefined) {
@@ -865,15 +968,23 @@ export class DownloadManager {
       DownloadManager.active.set(key, next);
       DownloadManager.runChapter(next).then(() => {
         DownloadManager.active.delete(key);
+        if (next.status === ChapterDlStatus.QUEUED && !DownloadManager.inQueue(next.chapterId, next.comicId)) {
+          DownloadManager.queue.push(next);
+        }
+        if (DownloadManager.migrationDeferred && DownloadManager.active.size === 0 &&
+          !DownloadManager.publicRootBusy) {
+          DownloadManager.publicRootBusy = true;
+          DownloadManager.rootPromise = DownloadManager.setupPublicRootThenMigrate();
+        }
         DownloadManager.pump();
-        DownloadManager.maybeStopBg();
       });
     }
     DownloadManager.maybeStopBg();
   }
 
   private static ensureBg(): void {
-    if (DownloadManager.bgStarted || DownloadManager.bgStarting || DownloadManager.ctx === null) {
+    if (DownloadManager.bgStarted || DownloadManager.bgStarting || DownloadManager.bgStopping ||
+      DownloadManager.ctx === null || (DownloadManager.queue.length === 0 && DownloadManager.active.size === 0)) {
       return;
     }
     DownloadManager.bgStarting = true;
@@ -891,7 +1002,8 @@ export class DownloadManager {
           DownloadManager.bgStarting = false;
           DownloadManager.lastPublishAt = 0;
           DownloadManager.publishProgress(true);
-          Logger.info(TAG, `bg task started, notificationId=${res.notificationId}`);
+          Logger.info(TAG, 'bg task started, notificationId=' + res.notificationId);
+          DownloadManager.maybeStopBg();
         })
         .catch((e: BusinessError) => {
           DownloadManager.bgStarting = false;
@@ -940,13 +1052,17 @@ export class DownloadManager {
     if (ctx === null) {
       return;
     }
+    DownloadManager.bgStopping = true;
     backgroundTaskManager.stopBackgroundRunning(ctx)
       .then(() => {
         Logger.info(TAG, 'bg task stopped');
       })
       .catch((e: BusinessError) => {
-        Logger.warn(TAG, `stopBackgroundRunning failed: ${e.code} ${e.message}`);
-      });
+        Logger.warn(TAG, 'stopBackgroundRunning failed: ' + e.code + ' ' + e.message);
+    }).finally(() => {
+      DownloadManager.bgStopping = false;
+      DownloadManager.ensureBg();
+    });
   }
 
   /** 进度实况窗：dataTransfer 长时任务依赖持续进度更新，节流 2s 发布一次 */
@@ -1033,7 +1149,7 @@ export class DownloadManager {
   }
 
   private static ensureDir(path: string): void {
-    if (path.length === 0) {
+    if (path.length === 0 || DownloadManager.localExists(path)) {
       return;
     }
     try {

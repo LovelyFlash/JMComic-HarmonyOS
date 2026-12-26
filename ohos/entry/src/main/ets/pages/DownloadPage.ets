@@ -1,4 +1,7 @@
+import { NativeMaterial } from '../ui/material/NativeMaterial';
 // pages/DownloadPage.ets - 下载管理（漫画聚合进度 + 章节展开/暂停/继续/重试 + 删除连带清理文件）- NavDestination
+import { ComicAgg } from '../data/download/ComicAgg';
+import { ThemePalette } from '../ui/theme/ThemePalette';
 import { Translations } from '../common/Translations';
 import { NavUtil } from '../common/NavUtil';
 import { ToastUtil } from '../common/ToastUtil';
@@ -7,17 +10,7 @@ import { DownloadManager } from '../data/download/DownloadManager';
 import { DetailCache } from '../data/cache/DetailCache';
 import { DEFAULT_THEME_COLOR } from '../common/Constants';
 import { fileUri } from '@kit.CoreFileKit';
-
-/** 单本漫画的章节任务聚合（进度条与状态展示） */
-class ComicAgg {
-  chapters: number = 0;
-  done: number = 0;
-  pagesDone: number = 0;
-  pagesTotal: number = 0;
-  /** 聚合状态：优先级 RUNNING > QUEUED > FAILED > PAUSED > DONE */
-  status: number = ChapterDlStatus.DONE;
-  hasTasks: boolean = false;
-}
+import { PageTitle } from '../components/PageTitle';
 
 @Builder
 export function DownloadPageBuilder(name: string, param: object) {
@@ -31,8 +24,8 @@ export struct DownloadPage {
   @State aggMap: Map<string, ComicAgg> = new Map()
   @State expandedId: string = ''
   @State chapterTasks: ChapterTask[] = []
-  @StorageProp('bottomAvoidHeight') bottomAvoid: number = 0
   @StorageProp('themeColor') themeColor: string = DEFAULT_THEME_COLOR
+  @StorageProp('topAvoidHeight') topAvoid: number = 0
   private reloadTimer: number = -1;
   private notifyListener: () => void = (): void => {
     this.scheduleReload();
@@ -68,7 +61,9 @@ export struct DownloadPage {
     }
     const items: DownloadItem[] = await Database.queryDownloads();
     const tasks: ChapterTask[] = await Database.queryAllChapterTasks();
-    this.aggMap = DownloadPage.buildAggregates(tasks);
+    this.aggMap = ComicAgg.buildAggregates(tasks);
+    items.sort((a: DownloadItem, b: DownloadItem) =>
+      ComicAgg.busyRank(this.aggMap.get(a.id)) - ComicAgg.busyRank(this.aggMap.get(b.id)));
     this.items = items;
     if (this.expandedId.length > 0) {
       this.chapterTasks = await Database.queryChapterTasks(this.expandedId);
@@ -76,54 +71,6 @@ export struct DownloadPage {
     if (showLoading) {
       this.loading = false;
     }
-  }
-
-  private static buildAggregates(tasks: ChapterTask[]): Map<string, ComicAgg> {
-    const map: Map<string, ComicAgg> = new Map();
-    for (const task of tasks) {
-      let agg: ComicAgg | undefined = map.get(task.comicId);
-      if (agg === undefined) {
-        agg = new ComicAgg();
-        map.set(task.comicId, agg);
-      }
-      agg.hasTasks = true;
-      agg.chapters++;
-      if (task.status === ChapterDlStatus.DONE) {
-        agg.done++;
-      }
-      if (task.pageCount > 0) {
-        agg.pagesTotal += task.pageCount;
-        agg.pagesDone += task.progress < task.pageCount ? task.progress : task.pageCount;
-      }
-      agg.status = DownloadPage.mergeStatus(agg.status, task.status);
-    }
-    return map;
-  }
-
-  private static mergeStatus(current: number, next: number): number {
-    if (current === ChapterDlStatus.RUNNING || next === ChapterDlStatus.RUNNING) {
-      return ChapterDlStatus.RUNNING;
-    }
-    if (current === ChapterDlStatus.QUEUED || next === ChapterDlStatus.QUEUED) {
-      return ChapterDlStatus.QUEUED;
-    }
-    if (current === ChapterDlStatus.FAILED || next === ChapterDlStatus.FAILED) {
-      return ChapterDlStatus.FAILED;
-    }
-    if (current === ChapterDlStatus.PAUSED || next === ChapterDlStatus.PAUSED) {
-      return ChapterDlStatus.PAUSED;
-    }
-    return ChapterDlStatus.DONE;
-  }
-
-  private aggPercent(agg: ComicAgg): number {
-    if (agg.pagesTotal > 0) {
-      return Math.floor(agg.pagesDone * 100 / agg.pagesTotal);
-    }
-    if (agg.chapters > 0) {
-      return Math.floor(agg.done * 100 / agg.chapters);
-    }
-    return 0;
   }
 
   /** 漫画行进度文案：优先页数「12/48 页」，页数未知时回退章节数「1/3」 */
@@ -160,28 +107,12 @@ export struct DownloadPage {
     return local.length > 0 ? fileUri.getUriFromPath(local) : item.coverUrl;
   }
 
-  private statusLabel(status: number): string {
-    if (status === ChapterDlStatus.DONE) {
-      return Translations.t('dl_done');
-    }
-    if (status === ChapterDlStatus.FAILED) {
-      return Translations.t('dl_failed');
-    }
-    if (status === ChapterDlStatus.PAUSED) {
-      return Translations.t('dl_paused');
-    }
-    if (status === ChapterDlStatus.RUNNING) {
-      return Translations.t('dl_running');
-    }
-    return Translations.t('dl_queued');
-  }
-
   private statusColor(status: number): ResourceColor {
     if (status === ChapterDlStatus.FAILED) {
       return $r('app.color.danger');
     }
     if (status === ChapterDlStatus.RUNNING || status === ChapterDlStatus.QUEUED) {
-      return this.themeColor;
+      return ThemePalette.link(this.themeColor);
     }
     if (status === ChapterDlStatus.PAUSED) {
       return $r('app.color.text_secondary');
@@ -261,7 +192,7 @@ export struct DownloadPage {
           .width('100%')
           .textAlign(TextAlign.Start)
         Row({ space: 6 }) {
-          Text(this.statusLabel(task.status))
+          Text(ComicAgg.statusLabel(task.status))
             .fontSize(11)
             .fontColor(this.statusColor(task.status))
           if (task.pageCount > 0 && task.status !== ChapterDlStatus.DONE) {
@@ -278,17 +209,17 @@ export struct DownloadPage {
       if (task.status === ChapterDlStatus.DONE) {
         SymbolGlyph($r('sys.symbol.checkmark'))
           .fontSize(18)
-          .fontColor([$r('app.color.text_tertiary')])
+          .fontColor([ThemePalette.icon(this.themeColor)])
       } else if (task.status === ChapterDlStatus.QUEUED || task.status === ChapterDlStatus.RUNNING) {
         SymbolGlyph($r('sys.symbol.pause'))
           .fontSize(18)
-          .fontColor([this.themeColor])
+          .fontColor([ThemePalette.icon(this.themeColor)])
           .onClick(() => { this.taskAction(task); })
       } else {
         SymbolGlyph(task.status === ChapterDlStatus.FAILED
           ? $r('sys.symbol.arrow_clockwise') : $r('sys.symbol.play_fill'))
           .fontSize(18)
-          .fontColor([this.themeColor])
+          .fontColor([ThemePalette.icon(this.themeColor)])
           .onClick(() => { this.taskAction(task); })
       }
     }
@@ -302,14 +233,14 @@ export struct DownloadPage {
   expandedPanel(item: DownloadItem) {
     Column({ space: 8 }) {
       Row({ space: 8 }) {
-        Text(this.statusLabel(this.aggOf(item.id).status))
+        Text(ComicAgg.statusLabel(this.aggOf(item.id).status))
           .fontSize(12)
           .fontColor(this.statusColor(this.aggOf(item.id).status))
         Blank().layoutWeight(1)
         Text(this.isComicBusy(this.aggOf(item.id))
           ? Translations.t('pause') : Translations.t('resume'))
           .fontSize(12)
-          .fontColor(this.themeColor)
+          .fontColor(ThemePalette.link(this.themeColor))
           .padding({ left: 10, right: 10, top: 4, bottom: 4 })
           .backgroundColor($r('app.color.bg_fill'))
           .borderRadius(10)
@@ -329,6 +260,11 @@ export struct DownloadPage {
     .backgroundColor($r('app.color.bg_fill'))
   }
 
+  @Builder
+  pageTitle() {
+    PageTitle({ title: Translations.t('download_manager'), topAvoid: this.topAvoid })
+  }
+
   build() {
     NavDestination() {
       Column({ space: 0 }) {
@@ -342,7 +278,7 @@ export struct DownloadPage {
           Column({ space: 12 }) {
             SymbolGlyph($r('sys.symbol.arrow_down_circle'))
               .fontSize(44)
-              .fontColor([$r('app.color.text_tertiary')])
+              .fontColor([ThemePalette.icon(this.themeColor)])
             Text(Translations.t('no_downloads'))
               .fontSize(14).fontColor($r('app.color.text_secondary'))
             Text(Translations.t('download_hint'))
@@ -369,43 +305,43 @@ export struct DownloadPage {
                         .width('100%')
                       if (this.aggOf(item.id).hasTasks) {
                         Row({ space: 6 }) {
-                          Text(this.statusLabel(this.aggOf(item.id).status))
+                          Text(ComicAgg.statusLabel(this.aggOf(item.id).status))
                             .fontSize(12)
                             .fontColor(this.statusColor(this.aggOf(item.id).status))
                           Text(this.aggPagesLabel(this.aggOf(item.id)))
                             .fontSize(12)
                             .fontColor($r('app.color.text_secondary'))
-                          Text(`${this.aggPercent(this.aggOf(item.id))}%`)
+                          Text(`${this.aggOf(item.id).percent()}%`)
                             .fontSize(12)
                             .fontColor($r('app.color.text_tertiary'))
                         }
                         .width('100%')
                         .justifyContent(FlexAlign.Start)
                         Progress({
-                          value: this.aggPercent(this.aggOf(item.id)),
+                          value: this.aggOf(item.id).percent(),
                           total: 100,
                           type: ProgressType.Linear
                         })
                           .width('100%')
                           .height(4)
-                          .color(this.isComicBusy(this.aggOf(item.id)) ? this.themeColor : $r('app.color.text_tertiary'))
+                          .color(this.isComicBusy(this.aggOf(item.id)) ? ThemePalette.action(this.themeColor) : $r('app.color.text_tertiary'))
                           .backgroundColor($r('app.color.bg_fill'))
                       } else {
                         Text(item.source)
-                          .fontSize(12).fontColor(this.themeColor)
+                          .fontSize(12).fontColor(ThemePalette.link(this.themeColor))
                       }
                     }
                     .layoutWeight(1).alignItems(HorizontalAlign.Start)
                     SymbolGlyph($r('sys.symbol.chevron_right'))
                       .fontSize(16)
-                      .fontColor([$r('app.color.text_tertiary')])
+                      .fontColor([ThemePalette.icon(this.themeColor)])
                       .rotate({ x: 0, y: 0, z: 1, angle: this.expandedId === item.id ? 90 : 0 })
                       .onClick(() => {
                         this.toggleExpand(item.id);
                       })
                     SymbolGlyph($r('sys.symbol.trash'))
                       .fontSize(20)
-                      .fontColor([$r('app.color.text_tertiary')])
+                      .fontColor([$r('app.color.danger')])
                       .onClick(() => {
                         this.removeDownload(item);
                       })
@@ -423,29 +359,35 @@ export struct DownloadPage {
                 }
                 .width('100%')
               }
+              .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
               .id('download' + item.id + item.source)
             }, (item: DownloadItem) => item.id + item.source)
           }
+          .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
           .scrollBar(BarState.Off)
           .edgeEffect(EdgeEffect.Spring)
-          .contentStartOffset(56)
+          .contentStartOffset(this.topAvoid + 56)
+          .contentEndOffset(32)
           .width('100%')
           .height('100%')
-          .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
           .padding({ left: 16, right: 16})
         }
       }
+      .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
       .width('100%').height('100%')
-      .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
+
     }
-    .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
-    .title(Translations.t('download_manager'), {
+
+    .title({ builder: this.pageTitle(), height: this.topAvoid * 2 + 56 }, {
       barStyle: BarStyle.STACK,
       scrollEffectOptions: {
-        scrollEffectType: ScrollEffectType.GRADUAL_BLUR }
+        scrollEffectType: ScrollEffectType.GRADUAL_BLUR
+      },
+      systemMaterial: NativeMaterial.title(true)
     })
-    .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
+
     .hideTitleBar(false)
     .backgroundColor($r('app.color.bg_page'))
+    .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
   }
 }

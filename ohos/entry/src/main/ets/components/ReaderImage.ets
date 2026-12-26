@@ -5,7 +5,7 @@ import { JmImage } from '../common/JmImage';
 import { DownloadManager } from '../data/download/DownloadManager';
 import { Logger } from '../common/Logger';
 import { Translations } from '../common/Translations';
-import { ReaderImageCache } from './ReaderImageCache';
+import { ReaderImageCache } from '../data/cache/ReaderImageCache';
 
 const TAG = 'ReaderImage';
 /** 尺寸缓存未命中时的默认宽高比（典型漫画页 ≈ 0.7），用于占位高度预估 */
@@ -16,6 +16,7 @@ export struct ReaderImage {
   @Prop url: string = '';
   @Prop imageLayout: number = 0;
   @Prop fill: boolean = true;
+  onRetry: () => void = () => {};
   /** 双页模式：布局贴中线（布局0/1 按宽度适配铺满半屏，布局2 按高度适配靠内边对齐） */
   @Prop dual: boolean = false;
   /** 绘制扩展至安全区（沉浸式铺满状态栏/导航条）。连续滚动模式同样传 true：
@@ -98,6 +99,7 @@ export struct ReaderImage {
   }
 
   private retry(): void {
+    this.onRetry();
     this.loadFailed = false;
     this.pixelMap = undefined;
     this.load();
@@ -133,6 +135,22 @@ export struct ReaderImage {
     }
   }
 
+  @Builder
+  retryAction() {
+    Column({ space: 12 }) {
+      Text(Translations.t('image_load_failed'))
+        .fontSize(14)
+        .fontColor($r('app.color.reader_text_secondary'))
+      Text(Translations.t('tap_retry'))
+        .fontSize(12)
+        .fontColor($r('app.color.text_on_reader'))
+    }
+    .padding(16)
+    .accessibilityGroup(true)
+    .accessibilityText(Translations.t('image_load_failed') + ' ' + Translations.t('tap_retry'))
+    .onClick(() => { this.retry(); })
+  }
+
   build() {
     if (this.pixelMap !== undefined) {
       this.layoutImage(this.pixelMap)
@@ -140,43 +158,21 @@ export struct ReaderImage {
       this.layoutImage(this.rawUrl)
     } else if (this.loadFailed) {
       if (this.fill) {
-        Column({ space: 12 }) {
-          Text(Translations.t('image_load_failed'))
-            .fontSize(14)
-            .fontColor($r('app.color.reader_text_secondary'))
-            .maxLines(1)
-          Text(Translations.t('tap_retry'))
-            .fontSize(12)
-            .fontColor($r('app.color.text_on_reader'))
-            .maxLines(1)
+        Column() {
+          this.retryAction()
         }
-        .width('100%')
-        .height('100%')
+        .width('100%').height('100%')
         .justifyContent(FlexAlign.Center)
         .backgroundColor($r('app.color.reader_bg'))
         .expandSafeArea(this.saTypes(), this.saEdges())
-        .onClick(() => {
-          this.retry();
-        })
       } else {
-        Column({ space: 12 }) {
-          Text(Translations.t('image_load_failed'))
-            .fontSize(14)
-            .fontColor($r('app.color.reader_text_secondary'))
-            .maxLines(1)
-          Text(Translations.t('tap_retry'))
-            .fontSize(12)
-            .fontColor($r('app.color.text_on_reader'))
-            .maxLines(1)
+        Column() {
+          this.retryAction()
         }
-        .width('100%')
-        .aspectRatio(this.placeRatio())
+        .width('100%').aspectRatio(this.placeRatio())
         .justifyContent(FlexAlign.Center)
         .backgroundColor($r('app.color.reader_bg'))
         .expandSafeArea(this.saTypes(), this.saEdges())
-        .onClick(() => {
-          this.retry();
-        })
       }
     } else if (this.fill) {
       Column({ space: 8 }) {

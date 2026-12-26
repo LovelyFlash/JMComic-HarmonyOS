@@ -1,11 +1,15 @@
+import { NativeMaterial } from '../ui/material/NativeMaterial';
 // pages/JmPromotePage.ets - 禁漫主页分区漫画分页（/promote_list）- NavDestination
-import { Translations } from '../common/Translations';
+import { DEFAULT_THEME_COLOR } from '../common/Constants';
+import { PageStateView } from '../components/feedback/PageStateView';
+import { ComicPagination } from '../data/model/ComicPagination';
+import { LoadMoreFooter } from '../components/feedback/LoadMoreFooter';
+import { ComicRow } from '../components/comic/ComicRow';
 import { NavUtil } from '../common/NavUtil';
-import { NetworkImage } from '../components/NetworkImage';
 import { Comic } from '../data/model/Comic';
 import { JmApi } from '../data/api/JmApi';
 import { ArrayDataSource } from '../common/ArrayDataSource';
-import { DEFAULT_THEME_COLOR } from '../common/Constants';
+import { PageTitle } from '../components/PageTitle';
 
 @Builder
 export function JmPromotePageBuilder(name: string, param: object) {
@@ -14,19 +18,21 @@ export function JmPromotePageBuilder(name: string, param: object) {
 
 @Component
 export struct JmPromotePage {
+  @StorageProp('themeColor') themeColor: string = DEFAULT_THEME_COLOR
+  @StorageProp('topAvoidHeight') topAvoid: number = 0
   pageParam: object | undefined = undefined;
   promoteId: string = '';
   promoteTitle: string = ''
   /** LazyForEach 数据源必须固定实例；刷新只走 replaceAll/addAll/clearData */
   private dataSource: ArrayDataSource<Comic> = new ArrayDataSource<Comic>()
   @State loading: boolean = true
+  @State appendFailed: boolean = false
   @State loadingMore: boolean = false
   @State error: string = ''
   @State currentPage: number = 1
-  @State maxPage: number = 1
+  @State hasMore: boolean = false
+  private pagination: ComicPagination = new ComicPagination()
   
-  @StorageProp('bottomAvoidHeight') bottomAvoid: number = 0
-  @StorageProp('themeColor') themeColor: string = DEFAULT_THEME_COLOR
 
   aboutToAppear(): void {
     if (this.pageParam !== undefined && this.pageParam !== null) {
@@ -39,22 +45,26 @@ export struct JmPromotePage {
 
   async loadPage(page: number, replace: boolean): Promise<void> {
     if (replace) {
+      this.appendFailed = false;
       this.loading = true;
       this.error = '';
     }
     try {
       const result = await JmApi.getPromoteList(this.promoteId, page);
-      this.maxPage = result.maxPage > 0 ? result.maxPage : page;
+      const fresh: Comic[] = this.pagination.accept(result.comics, result.total, replace);
+      this.hasMore = this.pagination.hasMore;
       this.currentPage = page;
       if (replace) {
-        this.dataSource.replaceAll(result.comics);
+        this.dataSource.replaceAll(fresh);
       } else {
-        this.dataSource.addAll(result.comics);
+        this.dataSource.addAll(fresh);
       }
     } catch (e) {
       if (replace) {
         this.error = String(e);
         this.dataSource.clearData();
+      } else {
+        this.appendFailed = true;
       }
     }
     if (replace) {
@@ -64,14 +74,14 @@ export struct JmPromotePage {
 
   async loadMore(): Promise<void> {
     if (this.loadingMore || this.loading) return;
-    if (this.currentPage >= this.maxPage) return;
+    if (!this.hasMore) return;
+    this.appendFailed = false;
     this.loadingMore = true;
     try {
       await this.loadPage(this.currentPage + 1, false);
-    } catch (e) {
-      // 忽略加载更多错误
+    } finally {
+      this.loadingMore = false;
     }
-    this.loadingMore = false;
   }
 
   @Builder
@@ -79,89 +89,66 @@ export struct JmPromotePage {
     List({ space: 1 }) {
       LazyForEach(this.dataSource, (comic: Comic) => {
         ListItem() {
-          Row({ space: 12 }) {
-            NetworkImage({ url: comic.coverUrl, comicId: comic.id, imgWidth: 80, imgHeight: 110, imgBorderRadius: 6 })
-            Column({ space: 6 }) {
-              Text(comic.title)
-                .fontSize(15).fontWeight(FontWeight.Medium)
-                .fontColor($r('app.color.text_primary'))
-                .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
-                .width('100%')
-              if (comic.author.length > 0) {
-                Text(comic.author)
-                  .fontSize(12).fontColor($r('app.color.text_secondary'))
-                  .maxLines(1)
-              }
-            }
-            .layoutWeight(1).alignItems(HorizontalAlign.Start)
-          }
-          .width('100%').padding(12)
-          .onClick(() => {
-            const param: Record<string, Object> = {
-              'comicId': comic.id, 'title': comic.title, 'source': 'jm'
-            };
-            NavUtil.push('comicDetail', param);
+          ComicRow({
+            comicId: comic.id, coverUrl: comic.coverUrl, title: comic.title, author: comic.author,
+            onOpen: () => { NavUtil.openJmComic(comic.id, comic.title); }
           })
         }
+        .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
         .id('jmPromoteComic' + comic.id)
       }, (comic: Comic) => comic.id)
 
       ListItem() {
-        if (this.loadingMore) {
-          Column({ space: 8 }) {
-            LoadingProgress().width(32).height(32)
-          }
-          .width('100%').height(48).justifyContent(FlexAlign.Center)
-        } else if (this.currentPage < this.maxPage) {
-          Text(Translations.t('load_more'))
-            .fontSize(13)
-            .fontColor(this.themeColor)
-            .width('100%').height(48)
-            .textAlign(TextAlign.Center)
-            .onClick(() => { this.loadMore(); })
-        }
+        LoadMoreFooter({
+          busy: this.loadingMore, hasMore: this.hasMore, failed: this.appendFailed,
+          onLoad: () => { void this.loadMore(); }
+        })
       }
+      .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
     }
+    .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
     .layoutWeight(1)
+    .contentStartOffset(this.topAvoid + 56)
+    .contentEndOffset(32)
     .divider({ strokeWidth: 0.5, color: $r('app.color.divider') })
     .edgeEffect(EdgeEffect.Spring)
-    .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM])
-    .padding({ bottom: this.bottomAvoid })
-    .onReachEnd(() => { this.loadMore(); })
+    .onReachEnd(() => { if (!this.appendFailed) { void this.loadMore(); } })
     .id('jmPromoteComicRows')
+  }
+
+  @Builder
+  pageTitle() {
+    PageTitle({ title: this.promoteTitle, topAvoid: this.topAvoid })
   }
 
   build() {
     NavDestination() {
       
         Column({ space: 0 }) {
-          if (this.loading) {
-            Column() {
-              LoadingProgress().width(40).height(40)
-            }
-            .layoutWeight(1).justifyContent(FlexAlign.Center)
-          } else if (this.error.length > 0) {
-            Column({ space: 12 }) {
-              Text(this.error).fontSize(14).fontColor($r('app.color.danger'))
-              Button(Translations.t('retry'))
-                .fontSize(14)
-                .backgroundColor(this.themeColor)
-                .fontColor($r('app.color.text_on_brand'))
-                .onClick(() => { this.loadPage(1, true); })
-            }
-            .layoutWeight(1).justifyContent(FlexAlign.Center)
+          if (this.loading || this.error.length > 0 || this.dataSource.totalCount() === 0) {
+            PageStateView({
+              busy: this.loading, errorText: this.error,
+              onRetry: () => { void this.loadPage(1, true); }
+            }).layoutWeight(1)
           } else {
             this.comicRows()
           }
         }
         .width('100%').height('100%')
-        .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
+
       
     }
-    .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
-    .title(this.promoteTitle, { backgroundColor: Color.Transparent })
-    .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
+
+    .title({ builder: this.pageTitle(), height: this.topAvoid * 2 + 56 }, {
+      barStyle: BarStyle.STACK,
+      scrollEffectOptions: {
+        scrollEffectType: ScrollEffectType.GRADUAL_BLUR
+      },
+      backgroundColor: Color.Transparent,
+      systemMaterial: NativeMaterial.title(true)
+    })
     .hideTitleBar(false)
     .backgroundColor($r('app.color.bg_page'))
+    .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
   }
 }

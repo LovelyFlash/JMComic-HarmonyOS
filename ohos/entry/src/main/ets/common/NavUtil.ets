@@ -20,6 +20,11 @@ export class NavUtil {
     NavUtil._stack.replacePathByName(name, param === undefined ? new Map<string, Object>() : param);
   }
 
+  static openJmComic(comicId: string, title: string): void {
+    const param: Record<string, Object> = { 'comicId': comicId, 'title': title, 'source': 'jm' };
+    NavUtil.push('comicDetail', param);
+  }
+
   static back(): void {
     Logger.debug(TAG, `back size=${NavUtil._stack.size()}`);
     NavUtil._stack.pop();

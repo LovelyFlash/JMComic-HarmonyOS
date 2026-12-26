@@ -1,6 +1,7 @@
 // common/ThemeManager.ets - 主题管理（深色策略 + 主题色）
 // 颜色一律通过 $r('app.color.*') 资源令牌（base/dark 目录）引用，深浅切换由系统自动完成；
 // 本类只管理：深色策略（跟随系统/强制深色/强制浅色）、用户主题色、系统表面（状态栏/窗口底色）。
+import { resolvePreset } from './ThemePreset';
 import { common, ConfigurationConstant } from '@kit.AbilityKit';
 import { Settings } from '../data/preferences/Settings';
 import { SettingsKeys, DEFAULT_THEME_COLOR } from './Constants';
@@ -45,12 +46,6 @@ export class ThemeManager {
     }
   }
 
-  /** 预设主题色（与 base/dark 色板同一色系） */
-  static readonly themePresets: string[] = [
-    '#2563EB', '#16A34A', '#EA580C', '#DC2626', '#9333EA',
-    '#4F46E5', '#DB2777', '#0D9488', '#D97706'
-  ];
-
   static get isDark(): boolean {
     return ThemeManager._isDark;
   }
@@ -65,14 +60,14 @@ export class ThemeManager {
 
   /** 系统 API（setWindowBackgroundColor）只接受具体色值字符串，UI 层禁用此接口 */
   static get windowBackground(): string {
-    return ThemeManager._isDark ? '#111827' : '#F8F9FA';
+    return ThemeManager._isDark ? '#131416' : '#F6F7F9';
   }
 
   /** 从持久化设置恢复主题（应用启动时调用） */
   static async restore(): Promise<void> {
     try {
       const darkMode = await Settings.getString(SettingsKeys.DARK_MODE, 'system');
-      const themeColor = await Settings.getString(SettingsKeys.THEME_COLOR, DEFAULT_THEME_COLOR);
+      const themeColor: string = resolvePreset(await Settings.getString(SettingsKeys.THEME_COLOR, DEFAULT_THEME_COLOR)).key;
       ThemeManager._darkMode = darkMode;
       ThemeManager._themeColor = themeColor;
       if (darkMode === 'enabled') {
@@ -125,7 +120,8 @@ export class ThemeManager {
   }
 
   /** 设置主题色（并持久化 + 同步 AppStorage，组件经 @StorageProp('themeColor') 响应） */
-  static async setThemeColor(color: string): Promise<void> {
+  static async setThemeColor(value: string): Promise<void> {
+    const color: string = resolvePreset(value).key;
     ThemeManager._themeColor = color;
     AppStorage.setOrCreate('themeColor', color);
     await Settings.putString(SettingsKeys.THEME_COLOR, color);

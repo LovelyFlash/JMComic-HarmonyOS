@@ -1,0 +1,197 @@
+{
+  "status": "implemented",
+  "reference": "https://developer.huawei.com/consumer/en/doc/harmonyOS-guides/theme-skinning/",
+  "surfaces": {
+    "light": "#F3F4F6",
+    "dark": "#374151"
+  },
+  "presets": [
+    {
+      "id": "system",
+      "name": "系统蓝",
+      "legacy": "#2563EB",
+      "light": {
+        "action": "#0A59F7",
+        "onCustomAction": "#FFFFFF",
+        "smallActionText": "#0A59F7",
+        "customActionContrast": 5.55,
+        "smallTextContrast": 5.04
+      },
+      "dark": {
+        "action": "#317AF7",
+        "onCustomAction": "#000000",
+        "smallActionText": "#86AEFF",
+        "customActionContrast": 5.26,
+        "smallTextContrast": 4.67
+      }
+    },
+    {
+      "id": "green",
+      "name": "松绿",
+      "legacy": "#16A34A",
+      "light": {
+        "action": "#16A34A",
+        "onCustomAction": "#000000",
+        "smallActionText": "#166534",
+        "customActionContrast": 6.37,
+        "smallTextContrast": 6.48,
+        "icon": "#159F48"
+      },
+      "dark": {
+        "action": "#16A34A",
+        "onCustomAction": "#000000",
+        "smallActionText": "#86EFAC",
+        "customActionContrast": 6.37,
+        "smallTextContrast": 7.34,
+        "icon": "#16A34A"
+      }
+    },
+    {
+      "id": "orange",
+      "name": "橘橙",
+      "legacy": "#EA580C",
+      "light": {
+        "action": "#EA580C",
+        "onCustomAction": "#000000",
+        "smallActionText": "#9A3412",
+        "customActionContrast": 5.9,
+        "smallTextContrast": 6.64,
+        "icon": "#EA580C"
+      },
+      "dark": {
+        "action": "#EA580C",
+        "onCustomAction": "#000000",
+        "smallActionText": "#FDBA74",
+        "customActionContrast": 5.9,
+        "smallTextContrast": 6.11,
+        "icon": "#F35C0E"
+      }
+    },
+    {
+      "id": "red",
+      "name": "朱红",
+      "legacy": "#DC2626",
+      "light": {
+        "action": "#DC2626",
+        "onCustomAction": "#FFFFFF",
+        "smallActionText": "#B91C1C",
+        "customActionContrast": 4.83,
+        "smallTextContrast": 5.88,
+        "icon": "#DC2626"
+      },
+      "dark": {
+        "action": "#DC2626",
+        "onCustomAction": "#FFFFFF",
+        "smallActionText": "#FCA5A5",
+        "customActionContrast": 4.83,
+        "smallTextContrast": 5.43,
+        "icon": "#E66363"
+      }
+    },
+    {
+      "id": "purple",
+      "name": "紫罗兰",
+      "legacy": "#9333EA",
+      "light": {
+        "action": "#9333EA",
+        "onCustomAction": "#FFFFFF",
+        "smallActionText": "#7E22CE",
+        "customActionContrast": 5.38,
+        "smallTextContrast": 6.35,
+        "icon": "#9333EA"
+      },
+      "dark": {
+        "action": "#9333EA",
+        "onCustomAction": "#FFFFFF",
+        "smallActionText": "#D8B4FE",
+        "customActionContrast": 5.38,
+        "smallTextContrast": 5.83,
+        "icon": "#B36FF0"
+      }
+    },
+    {
+      "id": "indigo",
+      "name": "靛蓝",
+      "legacy": "#4F46E5",
+      "light": {
+        "action": "#4F46E5",
+        "onCustomAction": "#FFFFFF",
+        "smallActionText": "#4338CA",
+        "customActionContrast": 6.29,
+        "smallTextContrast": 7.18,
+        "icon": "#4F46E5"
+      },
+      "dark": {
+        "action": "#4F46E5",
+        "onCustomAction": "#FFFFFF",
+        "smallActionText": "#BFC5FF",
+        "customActionContrast": 6.29,
+        "smallTextContrast": 6.21,
+        "icon": "#8680ED"
+      }
+    },
+    {
+      "id": "pink",
+      "name": "玫粉",
+      "legacy": "#DB2777",
+      "light": {
+        "action": "#DB2777",
+        "onCustomAction": "#FFFFFF",
+        "smallActionText": "#BE185D",
+        "customActionContrast": 4.6,
+        "smallTextContrast": 5.49,
+        "icon": "#DB2777"
+      },
+      "dark": {
+        "action": "#DB2777",
+        "onCustomAction": "#FFFFFF",
+        "smallActionText": "#F9A8D4",
+        "customActionContrast": 4.6,
+        "smallTextContrast": 5.68,
+        "icon": "#E4609B"
+      }
+    },
+    {
+      "id": "teal",
+      "name": "青绿",
+      "legacy": "#0D9488",
+      "light": {
+        "action": "#0D9488",
+        "onCustomAction": "#000000",
+        "smallActionText": "#115E59",
+        "customActionContrast": 5.61,
+        "smallTextContrast": 6.89,
+        "icon": "#0D9488"
+      },
+      "dark": {
+        "action": "#0D9488",
+        "onCustomAction": "#000000",
+        "smallActionText": "#5EEAD4",
+        "customActionContrast": 5.61,
+        "smallTextContrast": 6.97,
+        "icon": "#0EA295"
+      }
+    },
+    {
+      "id": "amber",
+      "name": "琥珀",
+      "legacy": "#D97706",
+      "light": {
+        "action": "#D97706",
+        "onCustomAction": "#000000",
+        "smallActionText": "#92400E",
+        "customActionContrast": 6.59,
+        "smallTextContrast": 6.44,
+        "icon": "#CF7206"
+      },
+      "dark": {
+        "action": "#D97706",
+        "onCustomAction": "#000000",
+        "smallActionText": "#FCD34D",
+        "customActionContrast": 6.59,
+        "smallTextContrast": 7.15,
+        "icon": "#D97706"
+      }
+    }
+  ]
+}

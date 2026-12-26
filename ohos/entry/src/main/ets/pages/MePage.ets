@@ -1,16 +1,28 @@
-// pages/MePage.ets - 我的页（资料卡 + 历史卡片 + 下载卡片）
+// 书架数据沿用历史与下载的更新通知。
+import { ThemePalette } from '../ui/theme/ThemePalette';
+import { ShelfTile } from '../components/comic/ShelfTile';
+import { ResumeCard } from '../components/comic/ResumeCard';
+import { SectionHeading } from '../components/SectionHeading';
+import { ComicAgg } from '../data/download/ComicAgg';
+import { ContentLayout } from '../ui/layout/ContentLayout';
 import { Translations } from '../common/Translations';
 import { NavUtil } from '../common/NavUtil';
-import { NetworkImage } from '../components/NetworkImage';
 import { DEFAULT_THEME_COLOR, SettingsKeys } from '../common/Constants';
 import { Settings } from '../data/preferences/Settings';
 import { JmApi } from '../data/api/JmApi';
 import { Database, DownloadItem, HistoryItem } from '../data/database/Database';
 import { DownloadManager } from '../data/download/DownloadManager';
 import { SearchBar } from '../components/SearchBar';
+import { DetailCache } from '../data/cache/DetailCache';
+import { Network } from '../common/Network';
+import { Comic } from '../data/model/Comic';
+import { Chapter } from '../data/model/Chapter';
+import { ReaderParam } from '../data/model/ReaderParam';
 
 @Component
 export struct MePage {
+  @StorageProp('themeColor') themeColor: string = DEFAULT_THEME_COLOR
+  @StorageProp('topAvoidHeight') topAvoid: number = 0
 
   @State historyItems: HistoryItem[] = []
   @State historyCount: number = 0
@@ -21,9 +33,13 @@ export struct MePage {
   @State accountName: string = ''
   @StorageProp('jmAccountChanged') @Watch('onAccountChanged') jmAccountChanged: number = 0
   @StorageProp('historyChanged') @Watch('onHistoryChanged') historyChanged: number = 0
-  @StorageProp('showHistoryImages') showHistoryImages: boolean = true
-  @StorageProp('showDownloadImages') showDownloadImages: boolean = true
-  @StorageProp('themeColor') themeColor: string = DEFAULT_THEME_COLOR
+  @StorageProp('showHistoryImages') showHistoryImages: boolean = false
+  @StorageProp('showDownloadImages') showDownloadImages: boolean = false
+  @State downloadStats: Map<string, ComicAgg> = new Map()
+  @State contentWidth: number = 360
+  @State fontScale: number = 1
+  onDiscover: () => void = () => {}
+  private resumeOpening: boolean = false
   private dlReloadTimer: number = -1
   private downloadsListener: () => void = (): void => {
     this.scheduleDownloadsReload();
@@ -95,238 +111,185 @@ export struct MePage {
 
   async loadDownloads(): Promise<void> {
     const items: DownloadItem[] = await Database.queryDownloads();
-    this.downloadItems = items;
+    this.downloadStats = items.length > 0 ?
+      ComicAgg.buildAggregates(await Database.queryAllChapterTasks()) : new Map<string, ComicAgg>();
+    items.sort((a: DownloadItem, b: DownloadItem) =>
+      ComicAgg.busyRank(this.downloadStats.get(a.id)) - ComicAgg.busyRank(this.downloadStats.get(b.id)));
+    this.downloadItems = items.slice(0, 10);
     this.downloadCount = items.length;
+  }
+
+  private openBook(id: string, title: string, source: string): void {
+    const param: Record<string, Object> = { 'comicId': id, 'title': title, 'source': source };
+    NavUtil.push('comicDetail', param);
+  }
+
+  /** 首页继续阅读：直接解析章节并进入阅读器对应章节/页码，不再先进入详情页 */
+  private async openResume(item: HistoryItem): Promise<void> {
+    if (this.resumeOpening) {
+      return;
+    }
+    this.resumeOpening = true;
+    const source: string = item.source.length > 0 ? item.source : 'jm';
+    let chapters: Chapter[] = [];
+    try {
+      const cached: Comic | null = await DetailCache.loadComic(item.id, source);
+      if (cached !== null && cached.chapters.length > 0) {
+        chapters = cached.chapters;
+      }
+      if (chapters.length === 0) {
+        const local: Comic | null = await DetailCache.localDetail(item.id, source);
+        if (local !== null && local.chapters.length > 0) {
+          chapters = local.chapters;
+        }
+      }
+      if (chapters.length === 0 && await Network.isOnline()) {
+        const fresh: Comic = await JmApi.getComicInfo(item.id);
+        if (fresh.chapters.length > 0) {
+          chapters = fresh.chapters;
+        }
+      }
+    } catch (e) {
+      // 章节解析失败：若没有章节列表，阅读器仍可按单章（漫画 ID）尝试打开
+    }
+    let targetOrder: number = item.lastChapter.length > 0 ? Number(item.lastChapter) : 0;
+    if (chapters.length > 0) {
+      let matched: boolean = targetOrder > 0;
+      if (targetOrder > 0) {
+        matched = false;
+        for (let i = 0; i < chapters.length; i++) {
+          if (chapters[i].order === targetOrder) {
+            matched = true;
+            break;
+          }
+        }
+      }
+      if (!matched) {
+        targetOrder = chapters[0].order;
+      }
+    } else if (targetOrder <= 0) {
+      targetOrder = 1;
+    }
+    const page: number = item.lastPage >= 0 ? item.lastPage : 0;
+    const param: ReaderParam = new ReaderParam(
+      item.id, source, item.title, [], chapters, targetOrder, page);
+    this.resumeOpening = false;
+    NavUtil.push('reader', param);
+  }
+
+  private pageLabel(item: HistoryItem): string {
+    return Translations.t('read_to_page') + (item.lastPage + 1) + Translations.t('shelf_page');
+  }
+
+  private downloadLabel(id: string): string {
+    const agg: ComicAgg | undefined = this.downloadStats.get(id);
+    return agg === undefined ? '' : ComicAgg.statusLabel(agg.status) + ' · ' + agg.percent() + '%';
+  }
+
+  private tileWidth(covers: boolean): number {
+    const width: number = ContentLayout.tileWidth(this.contentWidth, this.fontScale);
+    return covers ? width : Math.max(width, 152);
   }
 
   @Builder
   profileHeader() {
-    Row({ space: 14 }) {
-      Stack() {
+    Row({ space: 8 }) {
+      Text(Translations.t('bookshelf'))
+        .minFontSize(16).maxFontSize(22).maxFontScale(1.3).maxLines(1)
+        .fontWeight(FontWeight.Bold)
+        .fontColor($r('app.color.text_primary'))
+        .layoutWeight(1)
+      Row({ space: 6 }) {
         SymbolGlyph($r('sys.symbol.person'))
-          .fontSize(28)
-          .fontColor([$r('app.color.text_on_brand')])
-      }
-      .width(56).height(56)
-      .borderRadius(28)
-      .backgroundColor(this.loggedIn ? this.themeColor : $r('app.color.text_tertiary'))
-      Column({ space: 4 }) {
+          .fontSize('20vp').fontColor([ThemePalette.icon(this.themeColor)])
         Text(this.displayName())
-          .fontSize(17).fontWeight(FontWeight.Bold)
-          .fontColor($r('app.color.text_primary'))
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-        Text(Translations.t('jm_name'))
-          .fontSize(12).fontColor($r('app.color.text_secondary'))
-          .maxLines(1)
+          .fontSize(14).fontColor($r('app.color.text_secondary'))
+          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          .constraintSize({ maxWidth: 100 })
       }
-      .layoutWeight(1)
-      .alignItems(HorizontalAlign.Start)
-      SymbolGlyph($r('sys.symbol.chevron_right'))
-        .fontSize(16)
-        .fontColor([$r('app.color.text_tertiary')])
+      .constraintSize({ minHeight: 44 })
+      .accessibilityGroup(true)
+      .onClick(() => { NavUtil.push('accounts'); })
+      .id('profile')
+      Button({ type: ButtonType.Circle }) {
+        SymbolGlyph($r('sys.symbol.gearshape'))
+          .fontSize('23vp').fontColor([ThemePalette.icon(this.themeColor)])
+      }
+      .width(44).height(44).backgroundColor($r('app.color.bg_surface'))
+      .accessibilityText(Translations.t('tab_settings'))
+      .onClick(() => { NavUtil.push('settings'); })
+      .id('settingsEntry')
     }
     .width('100%')
-    .padding(16)
-    .borderRadius(16)
-    .onClick(() => {
-      NavUtil.push('accounts');
-    })
-    .id('profile')
   }
 
   @Builder
-  historyCard() {
-    Column({ space: 8 }) {
-      Row({ space: 8 }) {
-        SymbolGlyph($r('sys.symbol.clock'))
-          .fontSize(20)
-          .fontColor([this.themeColor])
-        Text(Translations.t('tab_history') + ' (' + this.historyCount + ')')
-          .fontSize(16)
-          .fontWeight(FontWeight.Medium)
-          .fontColor($r('app.color.text_primary'))
-          .layoutWeight(1)
-        SymbolGlyph($r('sys.symbol.chevron_right'))
-          .fontSize(16)
-          .fontColor([$r('app.color.text_tertiary')])
-      }
-      .width('100%')
-      .onClick(() => { NavUtil.push('history'); })
-
-      if (this.historyItems.length === 0) {
-        Text(Translations.t('no_data'))
-          .fontSize(13)
-          .fontColor($r('app.color.text_secondary'))
-          .width('100%')
-          .textAlign(TextAlign.Center)
-          .padding(16)
-      } else if (this.showHistoryImages) {
-        List({ space: 8 }) {
-          ForEach(this.historyItems.slice(0, 10), (item: HistoryItem) => {
-            ListItem() {
-              Column({ space: 4 }) {
-                NetworkImage({ url: item.coverUrl, comicId: item.id, imgWidth: 80, imgHeight: 110, imgBorderRadius: 6 })
-                Text(item.title)
-                  .fontSize(11)
-                  .fontColor($r('app.color.text_primary'))
-                  .maxLines(1)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  .width(80)
-              }
-              .onClick(() => {
-                const param: Record<string, Object> = {
-                  'comicId': item.id, 'title': item.title, 'source': item.source
-                };
-                NavUtil.push('comicDetail', param);
-              })
-              .id('historyItem' + item.id)
-            }
-          }, (item: HistoryItem) => item.id)
-        }
-        .listDirection(Axis.Horizontal)
-        .height(140)
-        .width('100%')
-      } else {
-        List({ space: 8 }) {
-          ForEach(this.historyItems.slice(0, 10), (item: HistoryItem) => {
-            ListItem() {
-              Text(item.title)
-                .fontSize(13)
-                .fontColor($r('app.color.text_primary'))
-                .maxLines(2)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-                .constraintSize({ maxWidth: 160 })
-                .padding({ left: 12, right: 12, top: 8, bottom: 8 })
-                .backgroundColor($r('app.color.bg_fill'))
-                .borderRadius(8)
-                .onClick(() => {
-                  const param: Record<string, Object> = {
-                    'comicId': item.id, 'title': item.title, 'source': item.source
-                  };
-                  NavUtil.push('comicDetail', param);
-                })
-            }
-            .id('historyChip' + item.id)
-          }, (item: HistoryItem) => item.id)
-        }
-        .listDirection(Axis.Horizontal)
-        .height(56)
-        .width('100%')
-      }
-    }
-    .width('100%')
-    .padding(14)
-    .backgroundColor($r('app.color.bg_surface'))
-    .borderRadius(16)
-    .id('historyCard')
-  }
-
-  /** 下载卡片（与历史卡片同款样式：计数头 + 横滑封面/文本，图片显示受设置开关控制） */
-  @Builder
-  downloadCard() {
-    Column({ space: 8 }) {
-      Row({ space: 8 }) {
-        SymbolGlyph($r('sys.symbol.arrow_down_circle'))
-          .fontSize(20)
-          .fontColor([this.themeColor])
-        Text(Translations.t('download') + ' (' + this.downloadCount + ')')
-          .fontSize(16)
-          .fontWeight(FontWeight.Medium)
-          .fontColor($r('app.color.text_primary'))
-          .layoutWeight(1)
-        SymbolGlyph($r('sys.symbol.chevron_right'))
-          .fontSize(16)
-          .fontColor([$r('app.color.text_tertiary')])
-      }
-      .width('100%')
-      .onClick(() => { NavUtil.push('downloads'); })
-
-      if (this.downloadItems.length === 0) {
+  shelf(history: boolean) {
+    Column({ space: 4 }) {
+      SectionHeading({
+        title: Translations.t(history ? 'recent_reading' : 'my_downloads'),
+        count: history ? this.historyCount : this.downloadCount,
+        onOpen: () => { NavUtil.push(history ? 'history' : 'downloads'); }
+      })
+      if (history && this.historyCount === 0) {
+        Button(Translations.t('shelf_empty'))
+          .buttonStyle(ButtonStyleMode.NORMAL)
+          .onClick(() => { this.onDiscover(); })
+      } else if (!history && this.downloadCount === 0) {
         Text(Translations.t('no_downloads'))
-          .fontSize(13)
-          .fontColor($r('app.color.text_secondary'))
-          .width('100%')
-          .textAlign(TextAlign.Center)
-          .padding(16)
-      } else if (this.showDownloadImages) {
-        List({ space: 8 }) {
-          ForEach(this.downloadItems.slice(0, 10), (item: DownloadItem) => {
-            ListItem() {
-              Column({ space: 4 }) {
-                NetworkImage({ url: item.coverUrl, comicId: item.id, imgWidth: 80, imgHeight: 110, imgBorderRadius: 6 })
-                Text(item.title)
-                  .fontSize(11)
-                  .fontColor($r('app.color.text_primary'))
-                  .maxLines(1)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  .width(80)
-              }
-              .onClick(() => {
-                const param: Record<string, Object> = {
-                  'comicId': item.id, 'title': item.title, 'source': item.source
-                };
-                NavUtil.push('comicDetail', param);
-              })
-              .id('downloadItem' + item.id)
+          .fontColor($r('app.color.text_secondary')).fontSize(14)
+          .width('100%').padding({ bottom: 12 })
+      } else if (!history || this.historyCount > 1) {
+        Scroll() {
+          Row({ space: 12 }) {
+            if (history) {
+              ForEach(this.historyItems.slice(1, 11), (item: HistoryItem) => {
+                ShelfTile({ title: item.title, comicId: item.id, coverUrl: item.coverUrl,
+                  tileWidth: this.tileWidth(this.showHistoryImages), showCover: this.showHistoryImages,
+                  caption: this.pageLabel(item),
+                  onOpen: () => { this.openBook(item.id, item.title, item.source); }
+                }).id('historyItem' + item.id)
+              }, (item: HistoryItem) => item.source + item.id + ':' + item.readTime)
+            } else {
+              ForEach(this.downloadItems, (item: DownloadItem) => {
+                ShelfTile({ title: item.title, comicId: item.id, coverUrl: item.coverUrl,
+                  tileWidth: this.tileWidth(this.showDownloadImages), showCover: this.showDownloadImages,
+                  caption: this.downloadLabel(item.id),
+                  onOpen: () => { this.openBook(item.id, item.title, item.source); }
+                }).id('downloadItem' + item.id)
+              }, (item: DownloadItem) => item.source + item.id)
             }
-          }, (item: DownloadItem) => item.id + item.source)
+          }
+          .alignItems(VerticalAlign.Top)
         }
-        .listDirection(Axis.Horizontal)
-        .height(140)
-        .width('100%')
-      } else {
-        List({ space: 8 }) {
-          ForEach(this.downloadItems.slice(0, 10), (item: DownloadItem) => {
-            ListItem() {
-              Text(item.title)
-                .fontSize(13)
-                .fontColor($r('app.color.text_primary'))
-                .maxLines(2)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-                .constraintSize({ maxWidth: 160 })
-                .padding({ left: 12, right: 12, top: 8, bottom: 8 })
-                .backgroundColor($r('app.color.bg_fill'))
-                .borderRadius(8)
-                .onClick(() => {
-                  const param: Record<string, Object> = {
-                    'comicId': item.id, 'title': item.title, 'source': item.source
-                  };
-                  NavUtil.push('comicDetail', param);
-                })
-            }
-            .id('downloadChip' + item.id)
-          }, (item: DownloadItem) => item.id + item.source)
-        }
-        .listDirection(Axis.Horizontal)
-        .height(56)
+        .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
+        .scrollable(ScrollDirection.Horizontal)
+        .scrollBar(BarState.Off)
+        .align(Alignment.Start)
         .width('100%')
       }
     }
+    .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
     .width('100%')
-    .padding(14)
-    .backgroundColor($r('app.color.bg_surface'))
-    .borderRadius(16)
-    .id('downloadCard')
+    .id(history ? 'historyCard' : 'downloadCard')
   }
 
-  /** 快捷入口（排行榜 / 每周必看）：从分类页迁入，位于下载卡片与设置入口之间 */
   @Builder
   quickEntry(icon: Resource, label: string, onTap: () => void) {
     Row({ space: 12 }) {
       SymbolGlyph(icon)
         .fontSize(22)
-        .fontColor([this.themeColor])
+        .fontColor([ThemePalette.icon(this.themeColor)])
       Text(label)
         .fontSize(15)
         .fontColor($r('app.color.text_primary'))
         .layoutWeight(1)
       SymbolGlyph($r('sys.symbol.chevron_right'))
         .fontSize(16)
-        .fontColor([$r('app.color.text_tertiary')])
+        .fontColor([ThemePalette.icon(this.themeColor)])
     }
     .width('100%')
-    .height(52)
+    .constraintSize({ minHeight: 52 })
     .padding({ left: 14, right: 14 })
     .backgroundColor($r('app.color.bg_surface'))
     .borderRadius(12)
@@ -334,53 +297,52 @@ export struct MePage {
   }
 
   build() {
-    
-      Scroll() {
-        Column({ space: 12 }) {
-          SearchBar({
-            editable: false,
-            placeholder: Translations.t('search_hint'),
-            itemId: 'searchEntry',
-            onTap: () => { NavUtil.push('preSearch'); }
+    Scroll() {
+      Column({ space: 12 }) {
+        this.profileHeader()
+        SearchBar({
+          editable: false,
+          placeholder: Translations.t('search_hint'),
+          itemId: 'searchEntry',
+          onTap: () => { NavUtil.push('preSearch'); }
+        })
+        if (this.historyItems.length > 0) {
+          ResumeCard({
+            title: this.historyItems[0].title, caption: this.pageLabel(this.historyItems[0]),
+            comicId: this.historyItems[0].id, coverUrl: this.historyItems[0].coverUrl,
+            showCover: this.showHistoryImages,
+            onOpen: () => {
+              const item: HistoryItem = this.historyItems[0];
+              void this.openResume(item);
+            }
           })
-          this.profileHeader()
-          this.historyCard()
-          this.downloadCard()
-          this.quickEntry($r('sys.symbol.list_number'), Translations.t('ranking'), () => {
-            const param: Record<string, Object> = {
-              'slug': '0', 'title': Translations.t('ranking'), 'order': 'mv'
-            };
-            NavUtil.push('jmCategory', param);
-          })
-          this.quickEntry($r('sys.symbol.clock'), Translations.t('week_recommendation'), () => {
-            NavUtil.push('jmWeek');
-          })
-
-          Row({ space: 12 }) {
-            SymbolGlyph($r('sys.symbol.gearshape'))
-              .fontSize(22)
-              .fontColor([$r('app.color.text_secondary')])
-            Text(Translations.t('tab_settings'))
-              .fontSize(15)
-              .fontColor($r('app.color.text_primary'))
-              .layoutWeight(1)
-            SymbolGlyph($r('sys.symbol.chevron_right'))
-              .fontSize(16)
-              .fontColor([$r('app.color.text_tertiary')])
-          }
-          .width('100%')
-          .height(52)
-          .padding({ left: 14, right: 14 })
-          .borderRadius(12)
-          .onClick(() => { NavUtil.push('settings'); })
-          .id('settingsEntry')
         }
-        .width('100%')
-        .padding({ left: 16, right: 16, top: 16, bottom: 96 })
+        this.shelf(true)
+        this.shelf(false)
+        this.quickEntry($r('sys.symbol.list_number'), Translations.t('ranking'), () => {
+          const param: Record<string, Object> = {
+            'slug': '0', 'title': Translations.t('ranking'), 'order': 'mv'
+          };
+          NavUtil.push('jmCategory', param);
+        })
+        this.quickEntry($r('sys.symbol.clock'), Translations.t('week_recommendation'), () => {
+          NavUtil.push('jmWeek');
+        })
       }
+      .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
       .width('100%')
-      .height('100%')
-      .backgroundColor($r('app.color.bg_page'))
-    
+      .constraintSize({ maxWidth: 960 })
+      .onAreaChange((_old: Area, area: Area) => {
+        this.contentWidth = Math.max(240, Number(area.width) - 32);
+        this.fontScale = this.getUIContext().fp2px(16) / this.getUIContext().vp2px(16);
+      })
+      .padding({ left: 16, right: 16 })
+    }
+    .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
+    .contentStartOffset(this.topAvoid + 12)
+    .contentEndOffset(100)
+    .align(Alignment.Top)
+    .width('100%').height('100%')
+    .backgroundColor($r('app.color.bg_page'))
   }
 }

@@ -1,0 +1,101 @@
+﻿相对 ets 根目录,行,当前用途,建议批次,核查内容,源码定位
+common/Constants.ets,3,偏好与资源,P0,保留旧值映射，对照 palette.json,export const DEFAULT_THEME_COLOR: string = '#2563EB';
+common/ThemeManager.ets,49,偏好与资源,P0,保留旧值映射，对照 palette.json,static readonly themePresets: string[] = [
+components/feedback/LoadMoreFooter.ets,20,文本,P1,按用途区分操作、普通信息、选中项，禁止全局替换,.fontColor(this.failed ? $r('app.color.danger') : accentText(this.themeColor))
+components/feedback/PageStateView.ets,21,填充,P0,优先使用原生强调按钮，头像、分段、填充分开处理,.backgroundColor(this.themeColor)
+components/SearchBar.ets,54,选项,P1,中性底，勾选或字重强化，校验小字对比度,.selectedOptionFontColor(accentText(this.themeColor))
+components/SettingCheckItem.ets,22,文本,P1,按用途区分操作、普通信息、选中项，禁止全局替换,.fontColor(this.selected ? accentText(this.themeColor) : $r('app.color.text_primary'))
+components/SettingCheckItem.ets,29,图标,P1,普通入口中性，选中图标用 iconEmphasize,.fontColor([accentText(this.themeColor)])
+components/SettingInfoItem.ets,25,文本,P1,按用途区分操作、普通信息、选中项，禁止全局替换,.fontColor(this.primary ? accentText(this.themeColor) : $r('app.color.text_secondary'))
+components/SettingItem.ets,23,图标,P1,普通入口中性，选中图标用 iconEmphasize,.fontColor([accentText(this.themeColor)])
+components/SettingSelect.ets,40,图标,P0,普通入口中性，选中图标用 iconEmphasize,.fontColor([accentText(this.themeColor)])
+components/SettingSelect.ets,53,选项,P0,中性底，勾选或字重强化，校验小字对比度,.selectedOptionFontColor(accentText(this.themeColor))
+components/SettingSwitch.ets,22,图标,P0,普通入口中性，选中图标用 iconEmphasize,.fontColor([accentText(this.themeColor)])
+components/SettingSwitch.ets,29,控件,P0,系统蓝删除覆盖，其他预设按控件角色映射,.selectedColor(this.themeColor)
+pages/AccountsPage.ets,75,弹窗,P0,检查整组按钮，普通动作同源，删除独立警示色,this.getUIContext().showAlertDialog({
+pages/AccountsPage.ets,85,弹窗,P0,检查整组按钮，普通动作同源，删除独立警示色,this.getUIContext().showAlertDialog({
+pages/AccountsPage.ets,109,填充,P0,优先使用原生强调按钮，头像、分段、填充分开处理,.backgroundColor(this.themeColor)
+pages/AccountsPage.ets,123,文本,P1,按用途区分操作、普通信息、选中项，禁止全局替换,.fontSize(11).fontColor(accentText(this.themeColor))
+pages/AccountsPage.ets,143,填充,P0,优先使用原生强调按钮，头像、分段、填充分开处理,.backgroundColor(this.themeColor)
+pages/AccountsPage.ets,179,输入,P0,光标跟随原生输入框,.caretColor(this.themeColor)
+pages/AccountsPage.ets,191,输入,P0,光标跟随原生输入框,.caretColor(this.themeColor)
+pages/AccountsPage.ets,205,填充,P0,优先使用原生强调按钮，头像、分段、填充分开处理,.backgroundColor(this.themeColor)
+pages/ComicDetailPage.ets,290,弹窗,P0,检查整组按钮，普通动作同源，删除独立警示色,this.getUIContext().showAlertDialog({
+pages/ComicDetailPage.ets,300,弹窗,P0,检查整组按钮，普通动作同源，删除独立警示色,"fontColor: accentText(this.themeColor),"
+pages/ComicDetailPage.ets,307,弹窗,P0,检查整组按钮，普通动作同源，删除独立警示色,this.getUIContext().showAlertDialog({
+pages/ComicDetailPage.ets,608,文本,P0,按用途区分操作、普通信息、选中项，禁止全局替换,.fontSize(12).fontColor(accentText(this.themeColor))
+pages/ComicDetailPage.ets,617,填充,P0,优先使用原生强调按钮，头像、分段、填充分开处理,.backgroundColor(this.themeColor)
+pages/ComicDetailPage.ets,666,图标,P0,普通入口中性，选中图标用 iconEmphasize,.fontColor([this.isFavorite ? accentText(this.themeColor) : $r('app.color.content_on_media')])
+pages/ComicDetailPage.ets,694,文本,P0,按用途区分操作、普通信息、选中项，禁止全局替换,.fontColor(accentText(this.themeColor))
+pages/ComicDetailPage.ets,760,文本,P0,按用途区分操作、普通信息、选中项，禁止全局替换,.fontColor(accentText(this.themeColor))
+pages/ComicDetailPage.ets,776,文本,P0,按用途区分操作、普通信息、选中项，禁止全局替换,.fontColor(this.resumeChapterOrder === chapter.order ? accentText(this.themeColor) : $r('app.color.text_primary'))
+pages/ComicDetailPage.ets,799,文本,P0,按用途区分操作、普通信息、选中项，禁止全局替换,.fontColor(accentText(this.themeColor))
+pages/ComicDetailPage.ets,827,图标,P0,普通入口中性，选中图标用 iconEmphasize,.fontColor([accentText(this.themeColor)])
+pages/ComicDetailPage.ets,898,输入,P0,光标跟随原生输入框,.caretColor(this.themeColor)
+pages/ComicDetailPage.ets,904,填充,P0,优先使用原生强调按钮，头像、分段、填充分开处理,.backgroundColor(this.themeColor)
+pages/ComicDetailPage.ets,924,图标,P0,普通入口中性，选中图标用 iconEmphasize,.fontColor([this.dlPicks.includes(chapter.id) ? accentText(this.themeColor) : $r('app.color.text_tertiary')])
+pages/ComicDetailPage.ets,964,文本,P0,按用途区分操作、普通信息、选中项，禁止全局替换,.fontColor(accentText(this.themeColor))
+pages/ComicDetailPage.ets,1007,填充,P0,优先使用原生强调按钮，头像、分段、填充分开处理,.backgroundColor(this.themeColor)
+pages/ComicDetailPage.ets,1039,填充,P0,优先使用原生强调按钮，头像、分段、填充分开处理,.backgroundColor(this.themeColor)
+pages/ComicDetailPage.ets,1089,文本,P0,按用途区分操作、普通信息、选中项，禁止全局替换,.fontColor(accentText(this.themeColor))
+pages/CommentsPage.ets,165,图标,P1,普通入口中性，选中图标用 iconEmphasize,.fontColor([accentText(this.themeColor)])
+pages/CommentsPage.ets,253,填充,P0,优先使用原生强调按钮，头像、分段、填充分开处理,.backgroundColor(this.themeColor)
+pages/CommentsPage.ets,296,输入,P0,光标跟随原生输入框,.caretColor(this.themeColor)
+pages/CommentsPage.ets,304,填充,P0,优先使用原生强调按钮，头像、分段、填充分开处理,.backgroundColor(this.themeColor)
+pages/detail/DetailActionBar.ets,36,图标,P1,普通入口中性，选中图标用 iconEmphasize,"tint: this.isDownloaded ? accentText(this.themeColor) : $r('app.color.text_primary'),"
+pages/DiscoverPage.ets,167,文本,P1,按用途区分操作、普通信息、选中项，禁止全局替换,.fontColor(accentText(this.themeColor))
+pages/DiscoverPage.ets,237,填充,P0,优先使用原生强调按钮，头像、分段、填充分开处理,Button(Translations.t('retry')).fontSize(14).backgroundColor(this.themeColor).fontColor($r('app.color.text_on_brand'))
+pages/DiscoverPage.ets,292,填充,P0,优先使用原生强调按钮，头像、分段、填充分开处理,Button(Translations.t('retry')).fontSize(14).backgroundColor(this.themeColor).fontColor($r('app.color.text_on_brand'))
+pages/DiscoverPage.ets,325,填充,P0,优先使用原生强调按钮，头像、分段、填充分开处理,.backgroundColor(this.mode === idx ? this.themeColor : Color.Transparent)
+pages/DownloadPage.ets,185,进度,P0,进度与异常状态分离,return this.themeColor;
+pages/DownloadPage.ets,228,弹窗,P0,检查整组按钮，普通动作同源，删除独立警示色,this.getUIContext().showAlertDialog({
+pages/DownloadPage.ets,286,图标,P1,普通入口中性，选中图标用 iconEmphasize,.fontColor([accentText(this.themeColor)])
+pages/DownloadPage.ets,292,图标,P1,普通入口中性，选中图标用 iconEmphasize,.fontColor([accentText(this.themeColor)])
+pages/DownloadPage.ets,313,文本,P1,按用途区分操作、普通信息、选中项，禁止全局替换,.fontColor(accentText(this.themeColor))
+pages/DownloadPage.ets,392,进度,P0,进度与异常状态分离,.color(this.isComicBusy(this.aggOf(item.id)) ? this.themeColor : $r('app.color.text_tertiary'))
+pages/DownloadPage.ets,396,文本,P1,按用途区分操作、普通信息、选中项，禁止全局替换,.fontSize(12).fontColor(accentText(this.themeColor))
+pages/FavoritesContent.ets,302,弹窗,P0,检查整组按钮，普通动作同源，删除独立警示色,this.getUIContext().showAlertDialog({
+pages/FavoritesContent.ets,357,选项,P1,中性底，勾选或字重强化，校验小字对比度,.selectedOptionFontColor(accentText(this.themeColor))
+pages/FavoritesContent.ets,369,图标,P1,普通入口中性，选中图标用 iconEmphasize,.fontColor([accentText(this.themeColor)])
+pages/FavoritesContent.ets,437,填充,P0,优先使用原生强调按钮，头像、分段、填充分开处理,.backgroundColor(this.themeColor)
+pages/FavoritesContent.ets,456,填充,P0,优先使用原生强调按钮，头像、分段、填充分开处理,.backgroundColor(this.themeColor)
+pages/FavoritesContent.ets,499,输入,P0,光标跟随原生输入框,.caretColor(this.themeColor)
+pages/FavoritesContent.ets,515,填充,P0,优先使用原生强调按钮，头像、分段、填充分开处理,.backgroundColor(this.themeColor)
+pages/HistoryPage.ets,51,弹窗,P0,检查整组按钮，普通动作同源，删除独立警示色,this.getUIContext().showAlertDialog({
+pages/HistoryPage.ets,74,弹窗,P0,检查整组按钮，普通动作同源，删除独立警示色,this.getUIContext().showAlertDialog({
+pages/HistoryPage.ets,134,文本,P1,按用途区分操作、普通信息、选中项，禁止全局替换,.fontSize(11).fontColor(accentText(this.themeColor))
+pages/JmCategoryPage.ets,176,选项,P1,中性底，勾选或字重强化，校验小字对比度,.selectedOptionFontColor(accentText(this.themeColor))
+pages/JmWeekPage.ets,187,选项,P1,中性底，勾选或字重强化，校验小字对比度,.selectedOptionFontColor(accentText(this.themeColor))
+pages/JmWeekPage.ets,208,选项,P1,中性底，勾选或字重强化，校验小字对比度,.selectedOptionFontColor(accentText(this.themeColor))
+pages/LaunchPage.ets,23,进度,P0,进度与异常状态分离,.color(this.themeColor)
+pages/MainPage.ets,88,图标,P0,普通入口中性，选中图标用 iconEmphasize,.fontColor([this.currentTab === 0 ? accentText(this.themeColor) : $r('app.color.text_tertiary')])
+pages/MainPage.ets,91,文本,P0,按用途区分操作、普通信息、选中项，禁止全局替换,.fontColor(this.currentTab === 0 ? accentText(this.themeColor) : $r('app.color.text_tertiary'))
+pages/MainPage.ets,97,图标,P0,普通入口中性，选中图标用 iconEmphasize,.fontColor([this.currentTab === 1 ? accentText(this.themeColor) : $r('app.color.text_tertiary')])
+pages/MainPage.ets,100,文本,P0,按用途区分操作、普通信息、选中项，禁止全局替换,.fontColor(this.currentTab === 1 ? accentText(this.themeColor) : $r('app.color.text_tertiary'))
+pages/MainPage.ets,106,图标,P0,普通入口中性，选中图标用 iconEmphasize,.fontColor([this.currentTab === 2 ? accentText(this.themeColor) : $r('app.color.text_tertiary')])
+pages/MainPage.ets,108,文本,P0,按用途区分操作、普通信息、选中项，禁止全局替换,.fontColor(this.currentTab === 2 ? accentText(this.themeColor) : $r('app.color.text_tertiary'))
+pages/MainPage.ets,115,图标,P0,普通入口中性，选中图标用 iconEmphasize,.fontColor([this.currentTab === 3 ? accentText(this.themeColor) : $r('app.color.text_tertiary')])
+pages/MainPage.ets,118,文本,P0,按用途区分操作、普通信息、选中项，禁止全局替换,.fontColor(this.currentTab === 3 ? accentText(this.themeColor) : $r('app.color.text_tertiary'))
+pages/MePage.ets,113,填充,P0,优先使用原生强调按钮，头像、分段、填充分开处理,.backgroundColor(this.loggedIn ? this.themeColor : $r('app.color.text_tertiary'))
+pages/MePage.ets,145,图标,P1,普通入口中性，选中图标用 iconEmphasize,.fontColor([accentText(this.themeColor)])
+pages/MePage.ets,233,图标,P1,普通入口中性，选中图标用 iconEmphasize,.fontColor([accentText(this.themeColor)])
+pages/MePage.ets,320,图标,P1,普通入口中性，选中图标用 iconEmphasize,.fontColor([accentText(this.themeColor)])
+pages/PreSearchPage.ets,132,文本,P1,按用途区分操作、普通信息、选中项，禁止全局替换,.fontColor(accentText(this.themeColor))
+pages/reader/ReaderPage.ets,424,弹窗,P0,检查整组按钮，普通动作同源，删除独立警示色,this.getUIContext().showAlertDialog({
+pages/reader/ReaderPage.ets,438,弹窗,P0,检查整组按钮，普通动作同源，删除独立警示色,"fontColor: accentText(this.themeColor),"
+pages/reader/ReaderPage.ets,1890,图标,P0,普通入口中性，选中图标用 iconEmphasize,.fontColor([this.stripEdgeReady ? accentText(this.themeColor) : $r('app.color.text_on_reader')])
+pages/reader/ReaderPage.ets,1895,文本,P0,按用途区分操作、普通信息、选中项，禁止全局替换,.fontColor(this.stripEdgeReady ? accentText(this.themeColor) : $r('app.color.text_on_reader'))
+pages/reader/ReaderPage.ets,1946,文本,P0,按用途区分操作、普通信息、选中项，禁止全局替换,return active ? accentText(this.themeColor) : $r('app.color.text_secondary');
+pages/reader/ReaderPage.ets,2114,文本,P0,按用途区分操作、普通信息、选中项，禁止全局替换,.fontColor(chapter.order === this.currentChapterOrder ? accentText(this.themeColor) : $r('app.color.text_primary'))
+pages/reader/ReaderProgressPanel.ets,45,控件,P0,系统蓝删除覆盖，其他预设按控件角色映射,.selectedColor(this.themeColor)
+pages/settings/AboutPage.ets,25,图标,P1,普通入口中性，选中图标用 iconEmphasize,.fontColor([accentText(this.themeColor)])
+pages/settings/JmSettings.ets,103,弹窗,P0,检查整组按钮，普通动作同源，删除独立警示色,this.getUIContext().showAlertDialog({
+pages/settings/JmSettings.ets,138,弹窗,P0,检查整组按钮，普通动作同源，删除独立警示色,this.getUIContext().showAlertDialog({
+pages/settings/JmSettings.ets,148,弹窗,P0,检查整组按钮，普通动作同源，删除独立警示色,"fontColor: accentText(this.themeColor),"
+pages/settings/JmSettings.ets,231,弹窗,P0,检查整组按钮，普通动作同源，删除独立警示色,this.getUIContext().showAlertDialog({
+pages/settings/JmSettings.ets,241,弹窗,P0,检查整组按钮，普通动作同源，删除独立警示色,this.getUIContext().showAlertDialog({
+pages/settings/SettingsPage.ets,83,弹窗,P0,检查整组按钮，普通动作同源，删除独立警示色,this.getUIContext().showAlertDialog({
+pages/settings/SettingsPage.ets,93,弹窗,P0,检查整组按钮，普通动作同源，删除独立警示色,"fontColor: accentText(this.themeColor),"
+pages/settings/SettingsPage.ets,232,偏好与资源,P0,保留旧值映射，对照 palette.json,if (this.themeColor === color) {
+pages/settings/SettingsPage.ets,241,偏好与资源,P0,保留旧值映射，对照 palette.json,.backgroundColor(color)
+ui/material/AccentText.ets,5,偏好与资源,P0,保留旧值映射，对照 palette.json,"$r('app.color.accent_text_blue'), $r('app.color.accent_text_green'), $r('app.color.accent_text_orange'),"

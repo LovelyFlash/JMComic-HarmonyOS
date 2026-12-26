@@ -13,7 +13,7 @@ const TAG = 'JmApi';
 
 export class JmPagedResult {
   comics: Comic[] = [];
-  maxPage: number = 0;
+  total: number = 0;
 }
 
 export class JmHomeSection {
@@ -689,8 +689,7 @@ export class JmApi {
       await JmApi.apiGet('/promote_list', { 'id': id, 'page': String(page) }) as Record<string, Object>;
     const result: JmPagedResult = new JmPagedResult();
     result.comics = JmApi.parseComicList(data['list']);
-    const total: number = JmApi.toInt(data['total'], result.comics.length);
-    result.maxPage = result.comics.length > 0 ? Math.ceil(total / result.comics.length) : 0;
+    result.total = JmApi.toInt(data['total'], result.comics.length);
     return result;
   }
 
@@ -706,8 +705,7 @@ export class JmApi {
     const data: Record<string, Object> = await JmApi.apiGet('/search', params) as Record<string, Object>;
     const result: JmPagedResult = new JmPagedResult();
     result.comics = JmApi.parseComicList(data['content']);
-    const total: number = JmApi.toInt(data['total'], result.comics.length);
-    result.maxPage = result.comics.length > 0 ? Math.ceil(total / result.comics.length) : 0;
+    result.total = JmApi.toInt(data['total'], result.comics.length);
     return result;
   }
 
@@ -721,8 +719,7 @@ export class JmApi {
     const data: Record<string, Object> = await JmApi.apiGet('/categories/filter', params) as Record<string, Object>;
     const result: JmPagedResult = new JmPagedResult();
     result.comics = JmApi.parseComicList(data['content']);
-    const total: number = JmApi.toInt(data['total'], result.comics.length);
-    result.maxPage = result.comics.length > 0 ? Math.ceil(total / result.comics.length) : 0;
+    result.total = JmApi.toInt(data['total'], result.comics.length);
     return result;
   }
 
@@ -980,8 +977,7 @@ export class JmApi {
     }) as Record<string, Object>;
     const result: JmPagedResult = new JmPagedResult();
     result.comics = JmApi.parseComicList(data['list']);
-    const total: number = JmApi.toInt(data['total'], result.comics.length);
-    result.maxPage = result.comics.length > 0 ? Math.ceil(total / result.comics.length) : 0;
+    result.total = JmApi.toInt(data['total'], result.comics.length);
     return result;
   }
 
@@ -1114,7 +1110,9 @@ export class JmApi {
       result.comments.push(comment);
     }
     const total: number = JmApi.toInt(data['total'], result.comments.length);
-    result.maxPage = result.comments.length > 0 ? Math.max(1, Math.ceil(total / result.comments.length)) : 1;
+    // 只有首屏可估算页容量，后续响应沿用调用方保存的上界。
+    result.maxPage = page === 1 && result.comments.length > 0 ?
+      Math.max(1, Math.ceil(total / result.comments.length)) : 0;
     return result;
   }
 

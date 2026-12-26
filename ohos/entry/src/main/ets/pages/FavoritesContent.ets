@@ -1,17 +1,25 @@
 // pages/FavoritesContent.ets - 收藏内容组件（禁漫云收藏）
+import { DEFAULT_THEME_COLOR } from '../common/Constants';
+import { ThemePalette } from '../ui/theme/ThemePalette';
+import { Database, HistoryItem } from '../data/database/Database';
+import { LoadMoreFooter } from '../components/feedback/LoadMoreFooter';
+import { ComicRow } from '../components/comic/ComicRow';
+import { NativeMaterial } from '../ui/material/NativeMaterial';
 import { Translations } from '../common/Translations';
 import { NavUtil } from '../common/NavUtil';
-import { NetworkImage } from '../components/NetworkImage';
 import { ToastUtil } from '../common/ToastUtil';
 import { JmApi, JmFolder } from '../data/api/JmApi';
 import { Comic } from '../data/model/Comic';
 import { ArrayDataSource } from '../common/ArrayDataSource';
-import { DEFAULT_THEME_COLOR } from '../common/Constants';
 import { ListCache, CachedComicPage } from '../data/cache/ListCache';
 import { uiMaterial } from '@kit.ArkUI';
+import { PageTitle } from '../components/PageTitle';
 
 @Component
 export struct FavoritesContent {
+  @StorageProp('themeColor') themeColor: string = DEFAULT_THEME_COLOR
+  @StorageProp('topAvoidHeight') topAvoid: number = 0
+  private sheetMaterial: uiMaterial.Material | undefined = NativeMaterial.sheet();
   // 禁漫云收藏
   @State loggedIn: boolean = false
   @State folders: JmFolder[] = []
@@ -19,6 +27,7 @@ export struct FavoritesContent {
   @State cloudDataSource: ArrayDataSource<Comic> = new ArrayDataSource<Comic>()
   @State cloudLoading: boolean = false
   @State cloudRefreshing: boolean = false
+  @State appendFailed: boolean = false
   @State cloudLoadingMore: boolean = false
   @State cloudError: string = ''
   @State currentPage: number = 1
@@ -29,7 +38,27 @@ export struct FavoritesContent {
   private cloudLoadedIds: Set<string> = new Set<string>()
   @StorageProp('jmAccountChanged') @Watch('onAccountChanged') jmAccountChanged: number = 0
 
-  @StorageProp('themeColor') themeColor: string = DEFAULT_THEME_COLOR
+  onDiscover: () => void = () => {}
+  @State readPages: Map<string, number> = new Map()
+  private seenHistory: number = -1
+
+  private async refreshPositions(): Promise<void> {
+    const revision: number = AppStorage.get<number>('historyChanged') ?? 0;
+    if (this.seenHistory === revision) {
+      return;
+    }
+    this.seenHistory = revision;
+    const items: HistoryItem[] = await Database.queryHistory();
+    const pages: Map<string, number> = new Map();
+    for (const entry of items) {
+      if (entry.source === 'jm' && (entry.lastPage > 0 || entry.lastChapter.length > 0)) {
+        pages.set(entry.id, entry.lastPage + 1);
+      }
+    }
+    if (this.seenHistory === revision) {
+      this.readPages = pages;
+    }
+  }
 
   aboutToAppear(): void {
     // 先读本地缓存秒开列表，再后台请求最新数据
@@ -156,6 +185,7 @@ export struct FavoritesContent {
 
   private async loadCloudPage(page: number, replace: boolean): Promise<void> {
     const requestFolder: string = this.currentFolder;
+    this.appendFailed = false;
     if (replace) {
       // 有缓存时保留列表展示，只有空列表才显示整页加载圈
       if (this.cloudDataSource.totalCount() === 0) {
@@ -175,12 +205,15 @@ export struct FavoritesContent {
       this.currentPage = page;
       if (replace) {
         // maxPage 仅按首页条数估算：用后续页条数重算会高估总页数，导致请求超范围页并重复加载
-        this.maxPage = result.maxPage > 0 ? result.maxPage : page;
+        this.maxPage = result.comics.length > 0 ?
+          Math.max(1, Math.ceil(result.total / result.comics.length)) : 1;
         this.cloudLoadedIds = new Set<string>();
         const first: Comic[] = [];
         for (let i = 0; i < result.comics.length; i++) {
-          this.cloudLoadedIds.add(result.comics[i].id);
-          first.push(result.comics[i]);
+          if (!this.cloudLoadedIds.has(result.comics[i].id)) {
+            this.cloudLoadedIds.add(result.comics[i].id);
+            first.push(result.comics[i]);
+          }
         }
         this.cloudDataSource.replaceAll(first);
         ListCache.saveFolderComics(this.cacheUserId(), requestFolder, first, this.maxPage)
@@ -199,12 +232,15 @@ export struct FavoritesContent {
         if (fresh.length > 0) {
           this.cloudDataSource.addAll(fresh);
         }
-        if (result.comics.length === 0) {
+        if (fresh.length === 0) {
           // 服务器已无更多数据：收紧 maxPage，终止后续加载
           this.maxPage = page;
         }
       }
     } catch (e) {
+      if (this.currentFolder === requestFolder && !replace) {
+        this.appendFailed = true;
+      }
       if (this.currentFolder === requestFolder && replace && this.cloudDataSource.totalCount() === 0) {
         this.cloudError = String(e);
       }
@@ -217,11 +253,12 @@ export struct FavoritesContent {
   private async loadCloudMore(): Promise<void> {
     if (this.cloudLoadingMore || this.cloudLoading) return;
     if (this.currentPage >= this.maxPage) return;
+    this.appendFailed = false;
     this.cloudLoadingMore = true;
     try {
       await this.loadCloudPage(this.currentPage + 1, false);
     } catch (e) {
-      // 忽略加载更多错误
+      this.appendFailed = true;
     }
     this.cloudLoadingMore = false;
   }
@@ -330,6 +367,31 @@ export struct FavoritesContent {
     }
   }
 
+  @Builder
+  folderActions() {
+    Menu() {
+      MenuItem({ content: Translations.t('new_folder') })
+        .onClick(() => {
+          this.newFolderName = '';
+          this.showNewFolderSheet = true;
+        })
+        .id('folderCreate')
+      if (this.currentFolder !== '0') {
+        MenuItem({ content: Translations.t('delete_folder') })
+          .contentFontColor($r('app.color.danger'))
+          .onClick(() => { this.confirmDeleteCurrentFolder(); })
+          .id('folderDelete')
+      }
+    }
+  }
+
+  @Builder
+  pageTitle() {
+    PageTitle({ title: Translations.t('favorite_title'), topAvoid: this.topAvoid, withBack: false }) {
+      this.folderMenus()
+    }
+  }
+
   /** 标题栏右侧：收藏夹下拉 + 新建/删除收藏夹 */
   @Builder
   folderMenus() {
@@ -340,36 +402,29 @@ export struct FavoritesContent {
           .value(this.currentFolderLabel())
           .font({ size: 14 })
           .fontColor($r('app.color.text_secondary'))
-          .selectedOptionFontColor(this.themeColor)
+          .selectedOptionBgColor($r('app.color.bg_fill'))
+          .selectedOptionFontColor($r('app.color.text_primary'))
+          .selectedOptionFont({ weight: FontWeight.Bold })
           .optionFontColor($r('app.color.text_primary'))
           .menuBackgroundColor($r('app.color.bg_elevated'))
           .menuAlign(MenuAlignType.END)
-          .height(28)
+          .height(44)
           .constraintSize({ maxWidth: 132 })
           .onSelect((index: number) => {
             this.selectFolderByIndex(index);
           })
           .id('folderSelect')
-        SymbolGlyph($r('sys.symbol.folder_badge_plus'))
-          .fontSize(22)
-          .fontColor([this.themeColor])
-          .padding(6)
-          .onClick(() => {
-            this.newFolderName = '';
-            this.showNewFolderSheet = true;
-          })
-          .id('folderCreate')
-        if (this.currentFolder !== '0') {
-          SymbolGlyph($r('sys.symbol.trash'))
-            .fontSize(20)
-            .fontColor([$r('app.color.text_secondary')])
-            .padding(6)
-            .onClick(() => { this.confirmDeleteCurrentFolder(); })
-            .id('folderDelete')
+        Button({ type: ButtonType.Circle }) {
+          SymbolGlyph($r('sys.symbol.more'))
+            .fontSize(22).fontColor([ThemePalette.icon(this.themeColor)])
         }
+        .width(44).height(44)
+        .backgroundColor(Color.Transparent)
+        .accessibilityText(Translations.t('folder_actions'))
+        .bindMenu(this.folderActions())
+        .id('folderActions')
       }
       .height(56)
-      .padding({ right: 12 })
       .alignItems(VerticalAlign.Center)
     }
   }
@@ -380,56 +435,32 @@ export struct FavoritesContent {
       List({ space: 1 }) {
       LazyForEach(this.cloudDataSource, (comic: Comic) => {
         ListItem() {
-          Row({ space: 12 }) {
-            NetworkImage({ url: comic.coverUrl, comicId: comic.id, imgWidth: 80, imgHeight: 110, imgBorderRadius: 6 })
-            Column({ space: 6 }) {
-              Text(comic.title)
-                .fontSize(15).fontWeight(FontWeight.Medium)
-                .fontColor($r('app.color.text_primary'))
-                .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
-                .width('100%')
-              if (comic.author.length > 0) {
-                Text(comic.author)
-                  .fontSize(12).fontColor($r('app.color.text_secondary'))
-                  .maxLines(1)
-              }
-            }
-            .layoutWeight(1).alignItems(HorizontalAlign.Start)
-          }
-          .width('100%').padding(12)
-          .onClick(() => {
-            const param: Record<string, Object> = {
-              'comicId': comic.id, 'title': comic.title, 'source': 'jm'
-            };
-            NavUtil.push('comicDetail', param);
+          ComicRow({
+            comicId: comic.id, coverUrl: comic.coverUrl, title: comic.title, author: comic.author,
+            pageNumber: this.readPages.get(comic.id) ?? 0,
+            onOpen: () => { NavUtil.openJmComic(comic.id, comic.title); }
           })
         }
+        .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
         .id('favComic' + comic.id)
       }, (comic: Comic) => comic.id)
 
       ListItem() {
-        if (this.cloudLoadingMore) {
-          Column({ space: 8 }) {
-            LoadingProgress().width(32).height(32)
-          }
-          .width('100%').height(48).justifyContent(FlexAlign.Center)
-        } else if (this.currentPage < this.maxPage) {
-          Text(Translations.t('load_more'))
-            .fontSize(13)
-            .fontColor(this.themeColor)
-            .width('100%').height(48)
-            .textAlign(TextAlign.Center)
-            .onClick(() => { this.loadCloudMore(); })
-        }
+        LoadMoreFooter({
+          busy: this.cloudLoadingMore, hasMore: this.currentPage < this.maxPage, failed: this.appendFailed,
+          onLoad: () => { void this.loadCloudMore(); }
+        })
       }
+      .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
     }
+    .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
     .layoutWeight(1)
     .divider({ strokeWidth: 0.5, color: $r('app.color.divider') })
     .edgeEffect(EdgeEffect.Spring)
-    .contentStartOffset(56)
+    .contentStartOffset(this.topAvoid + 56)
     .contentEndOffset(120)
-    .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
-    .onReachEnd(() => { this.loadCloudMore(); })
+      .constraintSize({ maxWidth: 840 })
+    .onReachEnd(() => { if (!this.appendFailed) { void this.loadCloudMore(); } })
     .id('cloudComicRows')
     }
     .layoutWeight(1)
@@ -442,14 +473,13 @@ export struct FavoritesContent {
       Column({ space: 16 }) {
         SymbolGlyph($r('sys.symbol.person'))
           .fontSize(56)
-          .fontColor([$r('app.color.text_tertiary')])
+          .fontColor([ThemePalette.icon(this.themeColor)])
         Text(Translations.t('please_login'))
           .fontSize(14)
           .fontColor($r('app.color.text_secondary'))
         Button(Translations.t('login'))
           .fontSize(14)
-          .backgroundColor(this.themeColor)
-          .fontColor($r('app.color.text_on_brand'))
+          .buttonStyle(ButtonStyleMode.EMPHASIZED)
           .onClick(() => { NavUtil.push('accounts'); })
       }
       .layoutWeight(1)
@@ -467,8 +497,7 @@ export struct FavoritesContent {
           Text(this.cloudError).fontSize(14).fontColor($r('app.color.danger'))
           Button(Translations.t('retry'))
             .fontSize(14)
-            .backgroundColor(this.themeColor)
-            .fontColor($r('app.color.text_on_brand'))
+            .buttonStyle(ButtonStyleMode.EMPHASIZED)
             .onClick(() => { this.loadCloudPage(1, true); })
         }
         .layoutWeight(1).justifyContent(FlexAlign.Center)
@@ -477,15 +506,21 @@ export struct FavoritesContent {
         Refresh({ refreshing: $$this.cloudRefreshing, offset: 64, friction: 100 }) {
           Scroll() {
             Column({ space: 8 }) {
+              Button(Translations.t('shelf_empty'))
+                .buttonStyle(ButtonStyleMode.NORMAL)
+                .onClick(() => { this.onDiscover(); })
               Text(Translations.t('no_data'))
                 .fontSize(14).fontColor($r('app.color.text_secondary'))
             }
+            .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
             .width('100%').height('100%')
             .justifyContent(FlexAlign.Center)
           }
+          .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
           .width('100%').height('100%')
           .edgeEffect(EdgeEffect.Spring)
         }
+        .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
         .layoutWeight(1)
         .onRefreshing(() => { this.refreshAll(); })
         .id('cloudBodyEmpty')
@@ -510,7 +545,6 @@ export struct FavoritesContent {
         .fontSize(14)
         .fontColor($r('app.color.text_primary'))
         .placeholderColor($r('app.color.text_secondary'))
-        .caretColor(this.themeColor)
         .backgroundColor($r('app.color.bg_fill'))
         .borderRadius(12)
         .onChange((v: string) => { this.newFolderName = v; })
@@ -526,8 +560,7 @@ export struct FavoritesContent {
           .layoutWeight(1)
           .height(42)
           .fontSize(14)
-          .backgroundColor(this.themeColor)
-          .fontColor($r('app.color.text_on_brand'))
+          .buttonStyle(ButtonStyleMode.EMPHASIZED)
           .onClick(() => { this.createFolder(); })
       }
       .width('100%')
@@ -547,8 +580,9 @@ export struct FavoritesContent {
       .width('100%')
       .height('100%')
       .backgroundColor($r('app.color.bg_page'))
-      .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM, SafeAreaEdge.TOP])
       .bindSheet($$this.showNewFolderSheet, this.newFolderSheetContent(), {
+        systemMaterial: this.sheetMaterial,
+        blurStyle: this.sheetMaterial === undefined ? BlurStyle.COMPONENT_THICK : undefined,
         preferType: SheetType.BOTTOM,
         height: SheetSize.MEDIUM,
         dragBar: true,
@@ -556,19 +590,21 @@ export struct FavoritesContent {
         }
       })
     }
-    .title(Translations.t('favorite_title'), {
+    .title({ builder: this.pageTitle(), height: this.topAvoid * 2 + 56 }, {
+      systemMaterial: NativeMaterial.title(),
       barStyle: BarStyle.STACK,
       scrollEffectOptions: {
         scrollEffectType: ScrollEffectType.GRADUAL_BLUR
-      },
-      systemMaterial: new uiMaterial.ImmersiveMaterial({
-        style: uiMaterial.ImmersiveStyle.ULTRA_THIN,
-      })
+      }
     })
-    .menus(this.folderMenus())
+    .onVisibleAreaChange([0], (_visible: boolean, ratio: number) => {
+      if (ratio > 0 && JmApi.isLoggedIn()) {
+        this.refreshPositions();
+      }
+    })
     .hideBackButton(true)
     .backgroundColor($r('app.color.bg_page'))
-    .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM, SafeAreaEdge.TOP])
+    .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
 
   }
 }

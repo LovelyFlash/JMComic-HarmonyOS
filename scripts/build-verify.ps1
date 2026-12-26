@@ -102,6 +102,19 @@ if ($appVersionName -eq "" -or $constantVersion -eq "" -or $changelogVersion -eq
     Add-Failure "version mismatch: app.json5=$appVersionName Constants=$constantVersion Changelog=$changelogVersion"
 }
 
+# Relative luminance for opaque sRGB resources.
+function Get-UiLuminance([string]$hex) {
+    if ($hex -notmatch '^#[0-9a-fA-F]{6}$') { throw "Expected opaque RGB color: $hex" }
+    $weights = @(0.2126, 0.7152, 0.0722)
+    $sum = 0.0
+    for ($i = 0; $i -lt 3; $i++) {
+        $channel = [Convert]::ToInt32($hex.Substring(1 + 2 * $i, 2), 16) / 255.0
+        $linear = if ($channel -le 0.04045) { $channel / 12.92 } else { [Math]::Pow(($channel + 0.055) / 1.055, 2.4) }
+        $sum += $weights[$i] * $linear
+    }
+    return $sum
+}
+
 # 4. Color token parity
 Write-Host "`n[4/7] Color Token Parity" -ForegroundColor Yellow
 $baseColorPath = Join-Path $resourcesRoot "base\element\color.json"
@@ -109,6 +122,40 @@ $darkColorPath = Join-Path $resourcesRoot "dark\element\color.json"
 try {
     $baseColors = (ConvertFrom-Json (Read-Utf8Strict $baseColorPath)).color | ForEach-Object { $_.name }
     $darkColors = (ConvertFrom-Json (Read-Utf8Strict $darkColorPath)).color | ForEach-Object { $_.name }
+    $palette = ConvertFrom-Json (Read-Utf8Strict (Join-Path $repoRoot "doc\ui\palette.json"))
+    if ($palette.presets.Count -ne 9) { Add-Failure "Expected nine color presets" }
+    foreach ($mode in @('light', 'dark')) {
+        $path = if ($mode -eq 'dark') { $darkColorPath } else { $baseColorPath }
+        $tokens = @{}
+        foreach ($entry in (ConvertFrom-Json (Read-Utf8Strict $path)).color) {
+            if ($tokens.ContainsKey($entry.name)) { Add-Failure "duplicate $mode color $($entry.name)" }
+            $tokens[$entry.name] = $entry.value
+        }
+        if ($tokens.bg_fill -ne $palette.surfaces.$mode -or $tokens.reader_active_track -ne $palette.presets[0].dark.action) {
+            Add-Failure "$mode surface or reader track mismatch"
+        }
+        foreach ($preset in $palette.presets) {
+            $id = $preset.id
+            # System icon_emphasize is resolved at runtime on the device.
+            if ($id -ne 'system') {
+                $ink = (Get-UiLuminance $tokens["icon_$id"]) + 0.05
+                foreach ($surface in @('bg_page', 'bg_surface', 'bg_fill')) {
+                    $base = (Get-UiLuminance $tokens[$surface]) + 0.05
+                    if ([Math]::Max($ink, $base) / [Math]::Min($ink, $base) -lt 3.0) {
+                        Add-Failure "icon contrast below 3:1 on $mode/$surface for $id"
+                    }
+                }
+            }
+            $suffix = if ($id -eq 'system') { 'blue' } else { $id }
+            if ($tokens["accent_text_$suffix"] -ne $preset.$mode.smallActionText -or
+                $tokens["reader_action_$id"] -ne $preset.dark.smallActionText -or
+                ($id -ne 'system' -and $tokens["icon_$id"] -ne $preset.$mode.icon) -or
+                ($id -ne 'system' -and $tokens["action_$id"] -ne $preset.$mode.action) -or
+                ($id -eq 'system' -and $tokens.system_ink -ne $preset.$mode.onCustomAction)) {
+                Add-Failure "palette mismatch $mode/$id"
+            }
+        }
+    }
     $missingDark = @(Compare-Object $baseColors $darkColors | Where-Object { $_.SideIndicator -eq "<=" } | ForEach-Object { $_.InputObject })
     $missingBase = @(Compare-Object $baseColors $darkColors | Where-Object { $_.SideIndicator -eq "=>" } | ForEach-Object { $_.InputObject })
     if ($missingDark.Count -gt 0) {
@@ -121,7 +168,7 @@ try {
         Write-Host "  OK: base/dark color tokens match ($(@($baseColors).Count))" -ForegroundColor Green
     }
 } catch {
-    Add-Failure "cannot parse color.json files"
+    Add-Failure "color verification failed: $($_.Exception.Message)"
 }
 
 # 5. Translation parity
@@ -201,14 +248,36 @@ try {
     Add-Failure "cannot parse router_map.json"
 }
 
+# Check both the source manifest and the actual packaged declarations.
+function Test-DownloadAccess($module, [string]$origin) {
+    $names = @($module.requestPermissions | ForEach-Object { $_.name })
+    foreach ($name in @('INTERNET', 'GET_NETWORK_INFO', 'KEEP_BACKGROUND_RUNNING')) {
+        if ($names -cnotcontains "ohos.permission.$name") {
+            Add-Failure "$origin missing ohos.permission.$name"
+        }
+    }
+    $entry = @($module.abilities | Where-Object { $_.name -ceq $module.mainElement })
+    if ($entry.Count -ne 1 -or $entry[0].backgroundModes -cnotcontains 'dataTransfer') {
+        Add-Failure "$origin missing dataTransfer on the main ability"
+    }
+}
+
+try {
+    $manifest = ConvertFrom-Json (Read-Utf8Strict (Join-Path $moduleRoot 'src\main\module.json5'))
+    Test-DownloadAccess $manifest.module 'module.json5'
+} catch {
+    Add-Failure "Cannot verify entry manifest: $_"
+}
+
 # 7. Build
 Write-Host "`n[7/7] Build" -ForegroundColor Yellow
 if ($SkipBuild) {
     Write-Host "  SKIPPED (-SkipBuild)" -ForegroundColor Yellow
 } else {
 $devEcoHome = $env:DEVECO_HOME
-if ([string]::IsNullOrEmpty($devEcoHome)) {
-    foreach ($candidate in @("D:\DevEco Studio", "F:\DevEco Studio")) {
+if ([string]::IsNullOrEmpty($devEcoHome) -or
+    -not (Test-Path (Join-Path $devEcoHome "tools\hvigor\bin\hvigorw.bat"))) {
+    foreach ($candidate in @("$env:ProgramFiles\Huawei\DevEco Studio", "D:\DevEco Studio", "F:\DevEco Studio")) {
         if (Test-Path (Join-Path $candidate "tools\hvigor\bin\hvigorw.bat")) {
             $devEcoHome = $candidate
             break
@@ -242,6 +311,20 @@ if ($hvigor -eq "" -or -not (Test-Path $hvigor)) {
         $buildOutput | Select-String "ERROR|Error Message" | Select-Object -First 10 | ForEach-Object { Write-Host "  $_" -ForegroundColor Red }
     } else {
         Write-Host "  BUILD SUCCESSFUL" -ForegroundColor Green
+        try {
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            $hapPath = Join-Path $moduleRoot 'build\default\outputs\default\entry-default-unsigned.hap'
+            $archive = [System.IO.Compression.ZipFile]::OpenRead($hapPath)
+            try {
+                $stream = [System.IO.StreamReader]::new($archive.GetEntry('module.json').Open())
+                try {
+                    $packed = ConvertFrom-Json ($stream.ReadToEnd())
+                    Test-DownloadAccess $packed.module 'HAP'
+                } finally { $stream.Dispose() }
+            } finally { $archive.Dispose() }
+        } catch {
+            Add-Failure "Cannot verify packaged permissions: $_"
+        }
     }
 }
 }

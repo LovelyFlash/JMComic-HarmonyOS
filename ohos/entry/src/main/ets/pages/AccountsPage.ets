@@ -1,8 +1,11 @@
+import { NativeMaterial } from '../ui/material/NativeMaterial';
 // pages/AccountsPage.ets - 禁漫账号页（登录/签到/登出）- NavDestination
+import { ThemePalette } from '../ui/theme/ThemePalette';
 import { Translations } from '../common/Translations';
 import { JmApi } from '../data/api/JmApi';
 import { ToastUtil } from '../common/ToastUtil';
 import { DEFAULT_THEME_COLOR } from '../common/Constants';
+import { PageTitle } from '../components/PageTitle';
 
 @Builder
 export function AccountsPageBuilder(name: string, param: object) {
@@ -19,8 +22,8 @@ export struct AccountsPage {
   @State userId: string = ''
   @State checkingIn: boolean = false
   
-  @StorageProp('bottomAvoidHeight') bottomAvoid: number = 0
   @StorageProp('themeColor') themeColor: string = DEFAULT_THEME_COLOR
+  @StorageProp('topAvoidHeight') topAvoid: number = 0
   @StorageProp('jmAccountChanged') @Watch('onAccountChanged') jmAccountChanged: number = 0
 
   aboutToAppear(): void {
@@ -101,11 +104,11 @@ export struct AccountsPage {
         Stack() {
           SymbolGlyph($r('sys.symbol.person'))
             .fontSize(36)
-            .fontColor([$r('app.color.text_on_brand')])
+            .fontColor([ThemePalette.foreground(this.themeColor)])
         }
         .width(64).height(64)
         .borderRadius(32)
-        .backgroundColor(this.themeColor)
+        .backgroundColor(ThemePalette.action(this.themeColor))
 
         Column({ space: 6 }) {
           Text(this.userName.length > 0 ? this.userName : Translations.t('jm_name'))
@@ -119,7 +122,7 @@ export struct AccountsPage {
               .fontSize(13).fontColor($r('app.color.text_secondary'))
           }
           Text(Translations.t('jm_name'))
-            .fontSize(11).fontColor(this.themeColor)
+            .fontSize(11).fontColor($r('app.color.text_secondary'))
             .padding({ left: 8, right: 8, top: 2, bottom: 2 })
             .backgroundColor($r('app.color.bg_fill'))
             .borderRadius(8)
@@ -139,8 +142,7 @@ export struct AccountsPage {
         Button(Translations.t('check_in'))
           .width('100%').height(44)
           .fontSize(15)
-          .backgroundColor(this.themeColor)
-          .fontColor($r('app.color.text_on_brand'))
+          .buttonStyle(ButtonStyleMode.EMPHASIZED)
           .onClick(() => {
             this.doCheckIn();
           })
@@ -175,7 +177,6 @@ export struct AccountsPage {
         .fontSize(15)
         .fontColor($r('app.color.text_primary'))
         .placeholderColor($r('app.color.text_secondary'))
-        .caretColor(this.themeColor)
         .backgroundColor($r('app.color.bg_fill'))
         .borderRadius(12)
         .onChange((v: string) => {
@@ -187,7 +188,6 @@ export struct AccountsPage {
         .fontSize(15)
         .fontColor($r('app.color.text_primary'))
         .placeholderColor($r('app.color.text_secondary'))
-        .caretColor(this.themeColor)
         .type(InputType.Password)
         .backgroundColor($r('app.color.bg_fill'))
         .borderRadius(12)
@@ -201,8 +201,7 @@ export struct AccountsPage {
         Button(Translations.t('login'))
           .width('100%').height(46)
           .fontSize(16)
-          .backgroundColor(this.themeColor)
-          .fontColor($r('app.color.text_on_brand'))
+          .buttonStyle(ButtonStyleMode.EMPHASIZED)
           .borderRadius(23)
           .onClick(() => {
             this.doLogin();
@@ -216,6 +215,11 @@ export struct AccountsPage {
     .id('loginForm')
   }
 
+  @Builder
+  pageTitle() {
+    PageTitle({ title: Translations.t('account'), topAvoid: this.topAvoid })
+  }
+
   build() {
     NavDestination() {
       Column() {
@@ -227,20 +231,29 @@ export struct AccountsPage {
               this.loginForm()
             }
           }
+          .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
           .width('100%')
-          .padding({ left: 16, right: 16, top: 16, bottom: this.bottomAvoid + 16 })
+          .padding({ left: 16, right: 16 })
         }
+        .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
+        .contentStartOffset(this.topAvoid + 72)
+        .contentEndOffset(32)
         .width('100%').layoutWeight(1)
         .scrollBar(BarState.Off)
         .edgeEffect(EdgeEffect.Spring)
-        .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM])
+
       }
+      .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
       .width('100%').height('100%')
-      .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
+
     }
-    .title(Translations.t('account'), { backgroundColor: Color.Transparent })
-    .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
+    .title({ builder: this.pageTitle(), height: this.topAvoid * 2 + 56 }, {
+      barStyle: BarStyle.STACK,
+      backgroundColor: Color.Transparent,
+      systemMaterial: NativeMaterial.title(true)
+    })
     .hideTitleBar(false)
     .backgroundColor($r('app.color.bg_page'))
+    .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
   }
 }

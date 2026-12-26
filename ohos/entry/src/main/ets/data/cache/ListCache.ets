@@ -87,6 +87,11 @@ export class ListCache {
 
   // ---- 发现页 ----
 
+  static async savedAt(latest: boolean): Promise<number> {
+    const key: string = latest ? KEY_DISCOVER_LATEST : KEY_DISCOVER_HOME;
+    return Number(await Settings.getString(key + '_saved_at', '0'));
+  }
+
   static async loadHome(): Promise<JmHomeSection[] | null> {
     const raw: string = await Settings.getString(KEY_DISCOVER_HOME, '');
     if (raw.length === 0) {
@@ -122,6 +127,7 @@ export class ListCache {
       });
     }
     await Settings.setString(KEY_DISCOVER_HOME, JSON.stringify(arr));
+    await Settings.setString(KEY_DISCOVER_HOME + '_saved_at', Date.now().toString());
   }
 
   static async loadLatest(): Promise<Comic[] | null> {
@@ -140,6 +146,7 @@ export class ListCache {
 
   static async saveLatest(comics: Comic[]): Promise<void> {
     await Settings.setString(KEY_DISCOVER_LATEST, JSON.stringify(ListCache.comicsToRecords(comics)));
+    await Settings.setString(KEY_DISCOVER_LATEST + '_saved_at', Date.now().toString());
   }
 
   // ---- 序列化 ----

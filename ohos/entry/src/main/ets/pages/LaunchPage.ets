@@ -1,10 +1,10 @@
 // pages/LaunchPage.ets - 启动页（init 完成后首帧承载窗口配置，首 Tab 数据就绪且最短展示达标后由 EntryAbility 切换主页）
+import { ThemePalette } from '../ui/theme/ThemePalette';
 import { ApiConstants, DEFAULT_THEME_COLOR } from '../common/Constants';
 
 @Entry
 @Component
 struct LaunchPage {
-  @StorageProp('topAvoidHeight') topAvoid: number = 0;
   @StorageProp('themeColor') themeColor: string = DEFAULT_THEME_COLOR;
 
   build() {
@@ -20,13 +20,13 @@ struct LaunchPage {
       LoadingProgress()
         .width(32)
         .height(32)
-        .color(this.themeColor)
+        .color(ThemePalette.action(this.themeColor))
     }
     .width('100%')
     .height('100%')
     .justifyContent(FlexAlign.Center)
     .backgroundColor($r('app.color.bg_page'))
-    .padding({ top: this.topAvoid })
-    .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM, SafeAreaEdge.TOP])
+    .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
+
   }
 }

@@ -1,12 +1,14 @@
+import { NativeMaterial } from '../ui/material/NativeMaterial';
 // pages/JmWeekPage.ets - 禁漫每周必看（周分类 × 类型 单页网格）- NavDestination
+import { DEFAULT_THEME_COLOR } from '../common/Constants';
+import { PageStateView } from '../components/feedback/PageStateView';
+import { ComicRow } from '../components/comic/ComicRow';
 import { Translations } from '../common/Translations';
 import { NavUtil } from '../common/NavUtil';
-import { NetworkImage } from '../components/NetworkImage';
 import { Comic } from '../data/model/Comic';
 import { JmApi, JmWeekCategory } from '../data/api/JmApi';
 import { ArrayDataSource } from '../common/ArrayDataSource';
-import { DEFAULT_THEME_COLOR } from '../common/Constants';
-import { uiMaterial } from '@kit.ArkUI';
+import { PageTitle } from '../components/PageTitle';
 
 class WeekType {
   key: string = '';
@@ -24,6 +26,8 @@ export function JmWeekPageBuilder(name: string, param: object) {
 
 @Component
 export struct JmWeekPage {
+  @StorageProp('themeColor') themeColor: string = DEFAULT_THEME_COLOR
+  @StorageProp('topAvoidHeight') topAvoid: number = 0
   @State categories: JmWeekCategory[] = []
   @State currentId: string = ''
   @State currentType: string = ''
@@ -37,9 +41,6 @@ export struct JmWeekPage {
   @State loading: boolean = false
   @State error: string = ''
   
-  @StorageProp('topAvoidHeight') topAvoid: number = 0
-  @StorageProp('bottomAvoidHeight') bottomAvoid: number = 0
-  @StorageProp('themeColor') themeColor: string = DEFAULT_THEME_COLOR
 
   aboutToAppear(): void {
     this.loadCategories();
@@ -182,11 +183,13 @@ export struct JmWeekPage {
         .value(this.currentCategoryShortLabel())
         .font({ size: 14 })
         .fontColor($r('app.color.text_secondary'))
-        .selectedOptionFontColor(this.themeColor)
+        .selectedOptionBgColor($r('app.color.bg_fill'))
+        .selectedOptionFontColor($r('app.color.text_primary'))
+        .selectedOptionFont({ weight: FontWeight.Bold })
         .optionFontColor($r('app.color.text_primary'))
         .menuBackgroundColor($r('app.color.bg_elevated'))
         .menuAlign(MenuAlignType.END)
-        .height(28)
+        .height(44)
         .constraintSize({ maxWidth: 112 })
         .onSelect((index: number) => {
           this.selectWeekCategory(index);
@@ -202,18 +205,27 @@ export struct JmWeekPage {
       .value(this.currentTypeLabel())
       .font({ size: 14 })
       .fontColor($r('app.color.text_secondary'))
-      .selectedOptionFontColor(this.themeColor)
+      .selectedOptionBgColor($r('app.color.bg_fill'))
+      .selectedOptionFontColor($r('app.color.text_primary'))
+      .selectedOptionFont({ weight: FontWeight.Bold })
       .optionFontColor($r('app.color.text_primary'))
       .menuBackgroundColor($r('app.color.bg_elevated'))
       .menuAlign(MenuAlignType.END)
-      .height(28)
+      .height(44)
       .constraintSize({ maxWidth: 80 })
       .onSelect((index: number) => {
         this.selectWeekType(index);
       })
   }
 
-  /** 标题栏右侧菜单区：由系统标题栏承载，两个下拉共享系统菜单背板材质 */
+  @Builder
+  pageTitle() {
+    PageTitle({ title: Translations.t('week_recommendation'), topAvoid: this.topAvoid }) {
+      this.weekSelectors()
+    }
+  }
+
+  /** 标题栏右侧菜单区：两个下拉共享系统菜单背板材质 */
   @Builder
   weekSelectors() {
     Row({ space: 8 }) {
@@ -221,8 +233,6 @@ export struct JmWeekPage {
       this.weekTypeSelect()
     }
     .height(56)
-    // 菜单区默认贴屏幕右缘，补 16vp 右边距；高度对齐标题栏，使下拉中心与返回键中心一致
-    .padding({ right: 16 })
     .alignItems(VerticalAlign.Center)
   }
 
@@ -231,40 +241,23 @@ export struct JmWeekPage {
     List({ space: 1 }) {
       LazyForEach(this.dataSource, (comic: Comic) => {
         ListItem() {
-          Row({ space: 12 }) {
-            NetworkImage({ url: comic.coverUrl, comicId: comic.id, imgWidth: 80, imgHeight: 110, imgBorderRadius: 6 })
-            Column({ space: 6 }) {
-              Text(comic.title)
-                .fontSize(15).fontWeight(FontWeight.Medium)
-                .fontColor($r('app.color.text_primary'))
-                .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
-                .width('100%')
-              if (comic.author.length > 0) {
-                Text(comic.author)
-                  .fontSize(12).fontColor($r('app.color.text_secondary'))
-                  .maxLines(1)
-              }
-            }
-            .layoutWeight(1).alignItems(HorizontalAlign.Start)
-          }
-          .width('100%').padding(12)
-          .onClick(() => {
-            const param: Record<string, Object> = {
-              'comicId': comic.id, 'title': comic.title, 'source': 'jm'
-            };
-            NavUtil.push('comicDetail', param);
+          ComicRow({
+            comicId: comic.id, coverUrl: comic.coverUrl, title: comic.title, author: comic.author,
+            onOpen: () => { NavUtil.openJmComic(comic.id, comic.title); }
           })
         }
+        .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
         .id('jmWeekComic' + comic.id)
       }, (comic: Comic) => comic.id)
     }
+    .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
     .layoutWeight(1)
     .divider({ strokeWidth: 0.5, color: $r('app.color.divider') })
     .edgeEffect(EdgeEffect.Spring)
     .scrollBar(BarState.Off)
-    .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM])
     .contentStartOffset(this.topAvoid + 56)
-    .padding({ bottom: this.bottomAvoid })
+    .contentEndOffset(32)
+
     .id('jmWeekComicRows')
   }
 
@@ -272,62 +265,35 @@ export struct JmWeekPage {
     NavDestination() {
       
         Column({ space: 0 }) {
-          if (this.catLoading) {
-            Column() {
-              LoadingProgress().width(40).height(40)
-            }
-            .layoutWeight(1).justifyContent(FlexAlign.Center)
-          } else if (this.catError.length > 0) {
-            Column({ space: 12 }) {
-              Text(this.catError).fontSize(14).fontColor($r('app.color.danger'))
-              Button(Translations.t('retry'))
-                .fontSize(14)
-                .backgroundColor(this.themeColor)
-                .fontColor($r('app.color.text_on_brand'))
-                .onClick(() => { this.loadCategories(); })
-            }
-            .layoutWeight(1).justifyContent(FlexAlign.Center)
+          if (this.catLoading || this.catError.length > 0) {
+            PageStateView({
+              busy: this.catLoading, errorText: this.catError,
+              onRetry: () => { void this.loadCategories(); }
+            }).layoutWeight(1)
+          } else if (this.loading || this.error.length > 0 || this.itemCount === 0) {
+            PageStateView({
+              busy: this.loading, errorText: this.error,
+              onRetry: () => { void this.loadComics(); }
+            }).layoutWeight(1)
           } else {
-            if (this.loading) {
-              Column() {
-                LoadingProgress().width(40).height(40)
-              }
-              .layoutWeight(1).justifyContent(FlexAlign.Center)
-            } else if (this.error.length > 0) {
-              Column({ space: 12 }) {
-                Text(this.error).fontSize(14).fontColor($r('app.color.danger'))
-                Button(Translations.t('retry'))
-                  .fontSize(14)
-                  .backgroundColor(this.themeColor)
-                  .fontColor($r('app.color.text_on_brand'))
-                  .onClick(() => { this.loadComics(); })
-              }
-              .layoutWeight(1).justifyContent(FlexAlign.Center)
-            } else if (this.itemCount === 0) {
-              Column({ space: 8 }) {
-                Text(Translations.t('no_data'))
-                  .fontSize(14).fontColor($r('app.color.text_secondary'))
-              }
-              .layoutWeight(1).justifyContent(FlexAlign.Center)
-            } else {
-              this.comicRows()
-            }
+            this.comicRows()
           }
         }
         .width('100%').height('100%')
         // STACK 标题栏悬浮在内容之上：内容从状态栏下方 + 标题栏高度之后开始，避免被标题栏遮挡
-        .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
+
       
     }
-    .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
-    .title(Translations.t('week_recommendation'), {
+
+    .title({ builder: this.pageTitle(), height: this.topAvoid * 2 + 56 }, {
       barStyle: BarStyle.STACK,
       scrollEffectOptions: {
-        scrollEffectType: ScrollEffectType.GRADUAL_BLUR }
+        scrollEffectType: ScrollEffectType.GRADUAL_BLUR
+      },
+      systemMaterial: NativeMaterial.title(true)
     })
-    .menus(this.weekSelectors())
-    .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
     .hideTitleBar(false)
     .backgroundColor($r('app.color.bg_page'))
+    .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
   }
 }

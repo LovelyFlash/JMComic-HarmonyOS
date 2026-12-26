@@ -7,8 +7,9 @@ $repoRoot = Split-Path -Parent $PSScriptRoot
 $ohosRoot = Join-Path $repoRoot "ohos"
 
 $devEcoHome = $env:DEVECO_HOME
-if ([string]::IsNullOrEmpty($devEcoHome)) {
-    foreach ($candidate in @("D:\DevEco Studio", "F:\DevEco Studio")) {
+if ([string]::IsNullOrEmpty($devEcoHome) -or
+    -not (Test-Path (Join-Path $devEcoHome "tools\hvigor\bin\hvigorw.bat"))) {
+    foreach ($candidate in @("$env:ProgramFiles\Huawei\DevEco Studio", "D:\DevEco Studio", "F:\DevEco Studio")) {
         if (Test-Path (Join-Path $candidate "tools\hvigor\bin\hvigorw.bat")) {
             $devEcoHome = $candidate
             break

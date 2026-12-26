@@ -23,6 +23,7 @@ const TAG = 'JMComic';
 
 export default class EntryAbility extends UIAbility {
   private static mainWindow: window.Window | null = null;
+  private navIconTimer: number = -1;
   /** 窗口配置只做一次（启动页与主页 loadContent 回调各会调用一次） */
   private windowConfigured: boolean = false;
 
@@ -98,6 +99,9 @@ export default class EntryAbility extends UIAbility {
   }
 
   onDestroy(): void {
+    if (this.navIconTimer >= 0) {
+      clearTimeout(this.navIconTimer);
+    }
     Logger.info(TAG, 'Ability onDestroy');
   }
 
@@ -119,6 +123,7 @@ export default class EntryAbility extends UIAbility {
     // 串行化：初始化 → 同步系统深色 → 加载启动页，避免首帧主题竞态闪烁
     this.initAsync().then(() => {
       this.syncSystemDark();
+      AppStorage.setOrCreate('navIconDarkMode', ThemeManager.isDark);
       this.loadLaunchPage(windowStage);
     }).catch((e: Object) => {
       Logger.exception(TAG, 'initAsync failed', e);
@@ -129,8 +134,8 @@ export default class EntryAbility extends UIAbility {
 
   /** 加载启动页：首帧显示后预热首 Tab（我的页）数据，最短展示达标即切换主页 */
   private loadLaunchPage(windowStage: window.WindowStage): void {
-    windowStage.loadContent('pages/LaunchPage', (err: Error): void => {
-      if (err) {
+    windowStage.loadContent('pages/LaunchPage', (err: BusinessError): void => {
+      if (err && err.code !== 0) {
         Logger.error(TAG, `Failed to load launch content: ${JSON.stringify(err)}`);
         this.loadMainPage(windowStage);
         return;
@@ -158,8 +163,8 @@ export default class EntryAbility extends UIAbility {
 
   /** 加载主页面；窗口配置在启动页阶段已完成（init 失败兜底时由本回调完成） */
   private loadMainPage(windowStage: window.WindowStage): void {
-    windowStage.loadContent('pages/MainPage', (err: Error): void => {
-      if (err) {
+    windowStage.loadContent('pages/MainPage', (err: BusinessError): void => {
+      if (err && err.code !== 0) {
         Logger.error(TAG, `Failed to load content: ${JSON.stringify(err)}`);
         return;
       }
@@ -181,7 +186,7 @@ export default class EntryAbility extends UIAbility {
       EntryAbility.mainWindow = win;
       // 官方 toast 调用链注入：UIContext.getPromptAction()（API 18 起 promptAction.showToast 废弃）
       ToastUtil.init(win.getUIContext());
-      // 1. 沉浸式：窗口全屏布局，界面延伸至状态栏与导航条
+      // 沉浸式全屏布局：页面背景延伸到透明状态栏与底部手势指示条后方，内容通过避让高度控制位置
       win.setWindowLayoutFullScreen(true).then(() => {
         Logger.info(TAG, 'setWindowLayoutFullScreen success');
         EntryAbility.updateAvoidAreas(win, 'setupWindow');
@@ -218,9 +223,6 @@ export default class EntryAbility extends UIAbility {
       const bottomVp: number = navArea.bottomRect.height / density;
       AppStorage.setOrCreate('topAvoidHeight', topVp);
       AppStorage.setOrCreate('bottomAvoidHeight', bottomVp);
-      // 兼容别名（CategoryPage 等使用），与 topAvoidHeight/bottomAvoidHeight 同为 vp
-      AppStorage.setOrCreate('topRectHeight', topVp);
-      AppStorage.setOrCreate('bottomRectHeight', bottomVp);
       Logger.info(TAG, `avoidArea caller=${caller} density=${density} topPx=${sysArea.topRect.height} bottomPx=${navArea.bottomRect.height} topVp=${topVp.toFixed(2)} bottomVp=${bottomVp.toFixed(2)}`);
     } catch (e) {
       Logger.exception(TAG, 'updateAvoidAreas failed', e);
@@ -233,7 +235,11 @@ export default class EntryAbility extends UIAbility {
       if (EntryAbility.mainWindow !== null) {
         // @SuppressWarnings syscap
         EntryAbility.mainWindow.setWindowSystemBarProperties({
-          statusBarContentColor: dark ? '#FFFFFF' : '#000000'
+          statusBarColor: '#00000000',
+          statusBarContentColor: dark ? '#FFFFFF' : '#000000',
+          navigationBarColor: '#00000000'
+        }).catch((error: Object) => {
+          Logger.exception(TAG, 'setWindowSystemBarProperties failed', error);
         });
         // 同步窗口底色，兜底所有未绘制区域（避让条/页面根部残留），随主题即时切换
         // @SuppressWarnings syscap
@@ -250,6 +256,15 @@ export default class EntryAbility extends UIAbility {
     try {
       const isSystemDark = config.colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK;
       Logger.info(TAG, `onConfigurationUpdate: colorMode=${String(config.colorMode)}`);
+      // API 26 的标题栏在外观切换动画结束时会重置返回键颜色（真机约 500 ms）。
+      // 等材质完成切换再让各 NavDestination 重新应用图标，连续切换只保留最后一次。
+      if (this.navIconTimer >= 0) {
+        clearTimeout(this.navIconTimer);
+      }
+      this.navIconTimer = setTimeout(() => {
+        this.navIconTimer = -1;
+        AppStorage.setOrCreate('navIconDarkMode', ThemeManager.isDark);
+      }, 650);
       if (ThemeManager.darkMode !== 'system') {
         return;
       }

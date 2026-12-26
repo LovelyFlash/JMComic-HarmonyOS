@@ -1,5 +1,9 @@
 // pages/settings/SettingsPage.ets - 设置主页（深色下拉/主题色/首页显示 + 子设置）- NavDestination
 // 主干为 List + ListItemGroup（分组 + 组内分割线），每项一行 ListItem
+import { ThemePalette } from '../../ui/theme/ThemePalette';
+import { THEME_PRESETS, ThemePreset, resolvePreset } from '../../common/ThemePreset';
+import { uiMaterial } from '@kit.ArkUI';
+import { NativeMaterial } from '../../ui/material/NativeMaterial';
 import { ThemeManager } from '../../common/ThemeManager';
 import { Translations } from '../../common/Translations';
 import { NavUtil } from '../../common/NavUtil';
@@ -13,6 +17,7 @@ import { SettingSelect } from '../../components/SettingSelect';
 import { SettingInfoItem } from '../../components/SettingInfoItem';
 import { SettingCorner } from '../../components/SettingCommon';
 import { ChineseConversion } from '../../common/ChineseConversion';
+import { PageTitle } from '../../components/PageTitle';
 
 @Builder
 export function SettingsPageBuilder(name: string, param: object) {
@@ -21,9 +26,10 @@ export function SettingsPageBuilder(name: string, param: object) {
 
 @Component
 export struct SettingsPage {
-  @StorageProp('bottomAvoidHeight') bottomAvoid: number = 0
+  private sheetMaterial: uiMaterial.Material | undefined = NativeMaterial.sheet();
   @StorageProp('themeColor') themeColor: string = DEFAULT_THEME_COLOR
   @StorageProp('darkModePolicy') darkModePolicy: string = 'system'
+  @StorageProp('topAvoidHeight') topAvoid: number = 0
   @State showColorSheet: boolean = false
   @State showHistoryImages: boolean = true
   @State showDownloadImages: boolean = true
@@ -86,7 +92,7 @@ export struct SettingsPage {
       },
       secondaryButton: {
         value: Translations.t('confirm'),
-        fontColor: this.themeColor,
+        fontColor: $r('app.color.danger'),
         action: () => {
           this.runClearCache();
         }
@@ -208,6 +214,11 @@ export struct SettingsPage {
 
   /** 分组标题（bg_page 垫底，随列表滚动） */
   @Builder
+  pageTitle() {
+    PageTitle({ title: this.title, topAvoid: this.topAvoid })
+  }
+
+  @Builder
   groupHeader(title: string) {
     Text(title)
       .fontSize(13)
@@ -215,42 +226,52 @@ export struct SettingsPage {
       .width('100%')
       .padding({ left: 4, top: 16, bottom: 8 })
       .backgroundColor($r('app.color.bg_page'))
-    .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
+
   }
 
   @Builder
   colorSheetContent() {
     Column({ space: 16 }) {
       Grid() {
-        ForEach(ThemeManager.themePresets, (color: string) => {
+        ForEach(THEME_PRESETS, (preset: ThemePreset) => {
           GridItem() {
-            Column() {
-              if (this.themeColor === color) {
-                SymbolGlyph($r('sys.symbol.checkmark'))
-                  .fontSize(20)
-                  .fontColor([$r('app.color.text_on_brand')])
-                .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
+            Column({ space: 4 }) {
+              Stack() {
+                if (this.themeColor === preset.key) {
+                  SymbolGlyph($r('sys.symbol.checkmark'))
+                    .fontSize(22)
+                    .fontColor([ThemePalette.foreground(preset.key)])
+                }
               }
+              .width(44).height(44)
+              .borderRadius(22)
+              .backgroundColor(ThemePalette.action(preset.key))
+              Text(Translations.t('preset_' + preset.id))
+                .fontSize(13)
+                .fontColor($r('app.color.text_primary'))
+                .maxLines(1)
             }
-            .width(44).height(44)
-            .borderRadius(22)
-            .backgroundColor(color)
-            .justifyContent(FlexAlign.Center)
-            .alignItems(HorizontalAlign.Center)
+            .id('theme_' + preset.id)
+            .accessibilityGroup(true)
+            .accessibilitySelected(this.themeColor === preset.key)
             .onClick(() => {
-              ThemeManager.setThemeColor(color);
+              ThemeManager.setThemeColor(preset.key);
               this.showColorSheet = false;
             })
           }
-        }, (color: string) => color)
+          .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
+        }, (preset: ThemePreset) => preset.id)
       }
+      .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
       .columnsTemplate('1fr 1fr 1fr')
       .columnsGap(16)
       .rowsGap(16)
       .width('100%')
-      .height(168)
+      .height(274)
+      .constraintSize({ maxWidth: 600 })
       .padding({ left: 20, right: 20 })
     }
+    .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
     .width('100%')
     .padding({ bottom: 32 })
     .id('colorSheet')
@@ -271,7 +292,7 @@ export struct SettingsPage {
               this.setDarkModeByIndex(index);
             }
           })
-          .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
+
           SettingSelect({
             corner: SettingCorner.MIDDLE,
             icon: $r('sys.symbol.gearshape'),
@@ -282,16 +303,17 @@ export struct SettingsPage {
               this.setLanguageByIndex(index);
             }
           })
-          .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
+
           SettingItem({
             corner: SettingCorner.MIDDLE,
             icon: $r('sys.symbol.brightness'),
             title: Translations.t('theme_color'),
+            value: Translations.t('preset_' + resolvePreset(this.themeColor).id),
             onTap: () => {
               this.showColorSheet = true;
             }
           })
-          .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
+
           SettingSwitch({
             corner: SettingCorner.MIDDLE,
             icon: $r('sys.symbol.square_grid_2x2'),
@@ -301,7 +323,7 @@ export struct SettingsPage {
               this.setShowHistoryImages(value);
             }
           })
-          .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
+
           SettingSwitch({
             corner: SettingCorner.MIDDLE,
             icon: $r('sys.symbol.book'),
@@ -311,7 +333,7 @@ export struct SettingsPage {
               this.setConvertT2S(value);
             }
           })
-          .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
+
           SettingSwitch({
             corner: SettingCorner.LAST,
             icon: $r('sys.symbol.arrow_down_circle'),
@@ -321,10 +343,10 @@ export struct SettingsPage {
               this.setShowDownloadImages(value);
             }
           })
-          .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
+
         }
+        .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
         .divider({ strokeWidth: 0.5, color: $r('app.color.divider')})
-        .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
 
         ListItemGroup({ header: this.groupHeader(Translations.t('settings_reading')) }) {
           SettingItem({
@@ -335,9 +357,9 @@ export struct SettingsPage {
               NavUtil.push('readingSettings');
             }
           })
-            .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
+
         }
-        .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
+        .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
 
         ListItemGroup({ header: this.groupHeader(Translations.t('settings_comic_source')) }) {
           SettingItem({
@@ -348,9 +370,9 @@ export struct SettingsPage {
               NavUtil.push('jmSettings');
             }
           })
-          .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
+
         }
-        .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
+        .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
 
         ListItemGroup({ header: this.groupHeader(Translations.t('settings_download')) }) {
           SettingSwitch({
@@ -362,7 +384,7 @@ export struct SettingsPage {
               this.setSaveDetail(value);
             }
           })
-          .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
+
           SettingSwitch({
             corner: SettingCorner.LAST,
             icon: $r('sys.symbol.wifi'),
@@ -372,10 +394,10 @@ export struct SettingsPage {
               this.setOfflineFirst(value);
             }
           })
-          .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
+
         }
+        .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
         .divider({ strokeWidth: 0.5, color: $r('app.color.divider')})
-        .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
 
         ListItemGroup({ header: this.groupHeader(Translations.t('cache')) }) {
           SettingInfoItem({
@@ -384,13 +406,13 @@ export struct SettingsPage {
             corner: SettingCorner.FIRST,
             itemId: 'infoRow' + Translations.t('cache_size')
           })
-          .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
+
           SettingInfoItem({
             label: Translations.t('download_size'),
             value: this.downloadSize,
             itemId: 'infoRow' + Translations.t('download_size')
           })
-          .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
+
           SettingSelect({
             corner: SettingCorner.MIDDLE,
             icon: $r('sys.symbol.externaldrive'),
@@ -401,19 +423,20 @@ export struct SettingsPage {
               this.setCacheGear(index);
             }
           })
-          .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
+
           SettingItem({
             corner: SettingCorner.LAST,
             icon: $r('sys.symbol.trash'),
+            destructive: true,
             title: Translations.t('clear_cache'),
             onTap: () => {
               this.doClearCache();
             }
           })
-          .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
+
         }
+        .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
         .divider({ strokeWidth: 0.5, color: $r('app.color.divider')})
-        .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
 
         ListItemGroup({ header: this.groupHeader(Translations.t('settings_system')) }) {
           SettingItem({
@@ -425,30 +448,37 @@ export struct SettingsPage {
               NavUtil.push('about');
             }
           })
-          .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
+
         }
-        .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
+        .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
+
       }
+      .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
+      .clip(false)
       .scrollBar(BarState.Off)
       .edgeEffect(EdgeEffect.Spring)
-      .contentStartOffset(56)
+      .contentStartOffset(this.topAvoid + 56)
+      .contentEndOffset(32)
+      .constraintSize({ maxWidth: 760 })
       .width('100%')
       .height('100%')
-      .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
       .padding({ left: 16, right: 16})
     }
-    .title(this.title, {
+    .title({ builder: this.pageTitle(), height: this.topAvoid * 2 + 56 }, {
       barStyle: BarStyle.STACK,
       scrollEffectOptions: {
-        scrollEffectType: ScrollEffectType.GRADUAL_BLUR }
-    })   // 标题文本 + 返回按钮
+        scrollEffectType: ScrollEffectType.GRADUAL_BLUR
+      },
+      systemMaterial: NativeMaterial.title(true)
+    })
     .backgroundColor($r('app.color.bg_page'))
-    .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
+    .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
     .bindSheet($$this.showColorSheet, this.colorSheetContent(), {
+      systemMaterial: this.sheetMaterial,
+      blurStyle: this.sheetMaterial === undefined ? BlurStyle.COMPONENT_THICK : undefined,
       preferType: SheetType.BOTTOM,
       title: { title: Translations.t('select_theme_color') },
-      detents: [SheetSize.MEDIUM],
-      blurStyle: BlurStyle.COMPONENT_THICK,
+      detents: [SheetSize.MEDIUM, SheetSize.LARGE],
       showClose: false,
       scrollSizeMode: ScrollSizeMode.CONTINUOUS,
       width: '100%'

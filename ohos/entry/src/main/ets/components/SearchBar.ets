@@ -1,9 +1,13 @@
+import { uiMaterial } from '@kit.ArkUI';
+import { NativeMaterial } from '../ui/material/NativeMaterial';
 // components/SearchBar.ets - 统一搜索栏（按钮态/输入态 + 可选尾部控件）
 import { DEFAULT_THEME_COLOR } from '../common/Constants';
+import { ThemePalette } from '../ui/theme/ThemePalette';
+import { JmSurface, SurfaceRole } from '../ui/material/JmSurface';
 
 @Component
 export struct SearchBar {
-  @StorageProp('themeColor') themeColor: string = DEFAULT_THEME_COLOR;
+  @StorageProp('themeColor') themeColor: string = DEFAULT_THEME_COLOR
   /** 搜索栏文字；按钮态用作展示，输入态绑定 TextInput */
   @Prop text: string = '';
   @Prop placeholder: string = '';
@@ -22,12 +26,22 @@ export struct SearchBar {
   onTap: () => void = () => {};
   onSortSelect: (index: number) => void = () => {};
 
+  // 原生材质仅用于由 NavDestination.title 承载的搜索栏。
+  @Prop inTitleBar: boolean = false;
+  private material: uiMaterial.Material | undefined;
+
+  aboutToAppear(): void {
+    if (this.inTitleBar) {
+      this.material = NativeMaterial.title(true);
+    }
+  }
+
   @Builder
   contentRow() {
     Row({ space: 8 }) {
       SymbolGlyph($r('sys.symbol.magnifyingglass'))
         .fontSize(20)
-        .fontColor([$r('app.color.text_secondary')])
+        .fontColor([ThemePalette.icon(this.themeColor)])
       if (this.editable) {
         TextInput({ text: this.text, placeholder: this.placeholder })
           .layoutWeight(1)
@@ -48,11 +62,14 @@ export struct SearchBar {
             .value(this.sortLabel)
             .font({ size: 13 })
             .fontColor($r('app.color.text_secondary'))
-            .selectedOptionFontColor(this.themeColor)
+            .selectedOptionBgColor($r('app.color.bg_fill'))
+            .selectedOptionFontColor($r('app.color.text_primary'))
+            .selectedOptionFont({ weight: FontWeight.Bold })
             .optionFontColor($r('app.color.text_primary'))
             .menuBackgroundColor($r('app.color.bg_elevated'))
             .menuAlign(MenuAlignType.END)
-            .height(28)
+            .height(36)
+            .responseRegion({ x: 0, y: -4, width: '100%', height: 44 })
             .constraintSize({ maxWidth: 104 })
             .onSelect((index: number) => {
               this.onSortSelect(index);
@@ -61,7 +78,7 @@ export struct SearchBar {
         if (this.showClear) {
           SymbolGlyph($r('sys.symbol.xmark_circle_fill'))
             .fontSize(18)
-            .fontColor([$r('app.color.text_tertiary')])
+            .fontColor([ThemePalette.icon(this.themeColor)])
             .onClick(() => {
               this.onClear();
             })
@@ -80,25 +97,38 @@ export struct SearchBar {
     .padding({ left: 12, right: 12 })
     .backgroundColor(Color.Transparent)
     .borderRadius(22)
-    .border({ width: 0.5, color: $r('app.color.divider') })
-    .shadow({ radius: 8, color: '#1F000000', offsetX: 0, offsetY: 2 })
     .clip(true)
     .id(this.itemId)
   }
 
+  @Builder
+  searchSurface() {
+    if (this.material !== undefined) {
+      Column() {
+        this.contentRow()
+      }
+      .width('100%')
+      .borderRadius(22)
+      .systemMaterial(this.material)
+    } else {
+      JmSurface({ surfaceRole: SurfaceRole.Search, cornerSize: 22 }) {
+        this.contentRow()
+      }
+    }
+  }
+
   build() {
     if (this.editable) {
-      this.contentRow()
+      this.searchSurface()
     } else {
       Button({ type: ButtonType.Normal, stateEffect: true }) {
-        this.contentRow()
+        this.searchSurface()
       }
       .width('100%')
       .height(44)
       .padding(0)
       .backgroundColor(Color.Transparent)
       .borderRadius(22)
-      .clip(true)
       .onClick(() => {
         this.onTap();
       })

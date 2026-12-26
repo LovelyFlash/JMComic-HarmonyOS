@@ -1,7 +1,11 @@
 // pages/ComicDetailPage.ets - 漫画详情页（JM：沉浸式头图 + 章节 + 相关推荐 + 云收藏 + 点赞）- NavDestination
+import { ThemePalette } from '../ui/theme/ThemePalette';
+import { DetailActionBar } from './detail/DetailActionBar';
+import { NativeMaterial } from '../ui/material/NativeMaterial';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { fileUri } from '@kit.CoreFileKit';
 import { Translations } from '../common/Translations';
+import { Network } from '../common/Network';
 import { NavUtil } from '../common/NavUtil';
 import { ToastUtil } from '../common/ToastUtil';
 import { Comic } from '../data/model/Comic';
@@ -13,7 +17,8 @@ import { DetailCache } from '../data/cache/DetailCache';
 import { ImageCache } from '../data/cache/ImageCache';
 import { Settings } from '../data/preferences/Settings';
 import { JmApi, JmFolder, LikeResp } from '../data/api/JmApi';
-import { NetworkImage } from '../components/NetworkImage';
+import { ShelfTile } from '../components/comic/ShelfTile';
+import { ContentLayout } from '../ui/layout/ContentLayout';
 import { ArrayDataSource } from '../common/ArrayDataSource';
 import { ChipTokens, DEFAULT_THEME_COLOR, SettingsKeys } from '../common/Constants';
 import { Logger } from '../common/Logger';
@@ -22,7 +27,6 @@ import { uiMaterial } from '@kit.ArkUI';
 const TAG = 'ComicDetail';
 const CHAPTER_COLLAPSE_THRESHOLD = 20;
 
-
 @Builder
 export function ComicDetailPageBuilder(name: string, param: object) {
   ComicDetailPage({ pageParam: param })
@@ -30,6 +34,7 @@ export function ComicDetailPageBuilder(name: string, param: object) {
 
 @Component
 export struct ComicDetailPage {
+  private sheetMaterial: uiMaterial.Material | undefined = NativeMaterial.sheet();
   pageParam: object | undefined = undefined;
   @State comicId: string = ''
   @State title: string = ''
@@ -45,6 +50,8 @@ export struct ComicDetailPage {
   @State chapters: Chapter[] = []
   @State chaptersReversed: boolean = false
   @State showAllChapters: boolean = false
+  @State detailsExpanded: boolean = false
+  @State chapterColumns: string = '1fr 1fr 1fr'
   @State resumePage: number = 0
   @State resumeChapterOrder: number = 0
   // 半模态 sheet（单 bindSheet：一个节点仅支持一个，双绑会互相覆盖导致收藏 sheet 无法弹出）
@@ -64,17 +71,8 @@ export struct ComicDetailPage {
   
   @StorageProp('themeColor') themeColor: string = DEFAULT_THEME_COLOR
   @StorageProp('topAvoidHeight') topAvoid: number = 0
-  @StorageProp('bottomAvoidHeight') bottomAvoid: number = 0
 
-  private favoriteMaterial: uiMaterial.Material =
-    new uiMaterial.ImmersiveMaterial({
-      style: uiMaterial.ImmersiveStyle.ULTRA_THIN,
-      materialColor: 0x263B82F6,
-      colorInvert: true,
-      applyShadow: true,
-      interactive: true,
-      lightEffect: { color: undefined }
-    })
+  private titleMaterial: uiMaterial.Material | undefined = NativeMaterial.title(true);
 
   aboutToAppear(): void {
     if (this.pageParam !== undefined && this.pageParam !== null) {
@@ -92,33 +90,44 @@ export struct ComicDetailPage {
    * - 已下载（有详情缓存）→ 立即本地渲染（封面走本地文件），随后按「离线优先」设置决定是否静默联网刷新
    * - 无详情缓存但已下载 → 离线优先直接用下载表数据兜底；联网失败（完全离线）时同样兜底，
    *   保证完全离线也能进入已下载漫画的详情页
-   * - 无缓存无下载 → 走网络（原逻辑）
+   * - 无缓存无下载 → 有默认网络时请求详情，离线时提供重试入口
    */
   async loadDetail(): Promise<void> {
     this.loading = true;
     this.error = '';
-    const offline: boolean = await Settings.getBool(SettingsKeys.OFFLINE_FIRST, false);
+    const preferLocal: boolean = await Settings.getBool(SettingsKeys.OFFLINE_FIRST, false);
     const cached: Comic | null = await DetailCache.loadComic(this.comicId, this.source);
     if (cached !== null) {
       this.applyDetail(cached);
       await this.applyRelated(cached, false);
       this.loading = false;
       await this.refreshDownloadState();
+      if (!await Network.isOnline()) {
+        return;
+      }
       this.maybeHealCover();
       // 离线优先但缓存缺相关推荐（旧版本建的行）时也后台补一次：静默刷新不阻塞，离线时失败自动忽略
-      if (!offline || cached.relatedComics.length === 0) {
+      if (!preferLocal || cached.relatedComics.length === 0) {
         this.refreshDetail();
       }
       return;
     }
-    if (offline) {
+    const online: boolean = await Network.isOnline();
+    if (preferLocal || !online) {
       const local: Comic | null = await DetailCache.localDetail(this.comicId, this.source);
       if (local !== null) {
         this.applyDetail(local);
         await this.applyRelated(local, false);
         this.loading = false;
         await this.refreshDownloadState();
-        this.maybeHealCover();
+        if (online) {
+          this.maybeHealCover();
+        }
+        return;
+      }
+      if (!online) {
+        this.error = Translations.t('network_error');
+        this.loading = false;
         return;
       }
     }
@@ -295,13 +304,14 @@ export struct ComicDetailPage {
         title: Translations.t('favorite_title'),
         message: message,
         primaryButton: {
+          fontColor: ThemePalette.dialog(this.themeColor),
           value: Translations.t('cancel'),
           action: () => {
           }
         },
         secondaryButton: {
           value: Translations.t('retry'),
-          fontColor: this.themeColor,
+          fontColor: ThemePalette.dialog(this.themeColor),
           action: () => {
             this.doFavorite(retryFolder);
           }
@@ -527,11 +537,6 @@ export struct ComicDetailPage {
     return this.comic.categories.filter((t: string) => t.trim().length > 0);
   }
 
-  /** 长文本值：限制在行内宽度 + 允许换行（超短文本保持紧凑小按钮） */
-  private isLongValue(expand: boolean, value: string): boolean {
-    return expand || value.length > 24;
-  }
-
   private openRelated(id: string, source: string): void {
     const param: Record<string, Object> = { 'comicId': id, 'title': '', 'source': source };
     NavUtil.push('comicDetail', param);
@@ -553,134 +558,137 @@ export struct ComicDetailPage {
   }
 
   @Builder
-  heroSection() {
-    Stack({ alignContent: Alignment.TopStart }) {
-      // 模糊封面背景，延伸至状态栏
-      Column() {
-        Image(this.coverSource())
-          .width('100%').height('110%')
-          .objectFit(ImageFit.Cover)
-          .blur(24)
-          .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
-      }
-      .width('100%').height('100%')
-      .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
-
-      // 可读性遮罩：顶部压暗模糊图，底部渐入页面底色（深浅色自适应）
+  heroBackdrop() {
+    Stack() {
+      Image(this.coverSource())
+        .width('100%').height('100%')
+        .objectFit(ImageFit.Cover)
+        .blur(24)
       Column()
-        .width('100%').height('110%')
+        .width('100%').height('100%')
         .linearGradient({
           angle: 180,
-          colors: [[$r('app.color.media_scrim'), 0.0], [$r('app.color.bg_page'), 1.0]]
+          colors: [[$r('app.color.hero_tint'), 0.0], [$r('app.color.bg_page'), 1.0]]
         })
-        .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
+    }
+    .width('100%').height('100%')
+    .clip(true)
+  }
 
-      // 前景：封面 + 基础信息 + 开始阅读 + 操作按钮
-      Column({ space: 12 }) {
-        Row({ space: 16 }) {
-          Image(this.coverSource())
-            .width(130).height(180)
-            .objectFit(ImageFit.Cover)
-            .borderRadius(10)
-            .backgroundColor($r('app.color.bg_fill'))
-            .shadow({ radius: 12, color: $r('app.color.shadow') })
-          Column({ space: 8 }) {
-            Text(this.comic.title)
-              .fontSize(20).fontWeight(FontWeight.Bold)
-              .fontColor($r('app.color.text_primary'))
-              .maxLines(3).textOverflow({ overflow: TextOverflow.Ellipsis })
-            if (this.comic.author.length > 0) {
-              Text(Translations.t('author') + ': ' + this.comic.author)
-                .fontSize(14).fontColor($r('app.color.text_secondary'))
-                .maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-            }
-            Row({ space: 12 }) {
-              Row({ space: 4 }) {
-                SymbolGlyph($r('sys.symbol.heart'))
-                  .fontSize(14)
-                  .fontColor([$r('app.color.danger')])
-                Text(this.comic.likes.toString())
-                  .fontSize(13).fontColor($r('app.color.danger'))
-              }
-              Row({ space: 4 }) {
-                SymbolGlyph($r('sys.symbol.message'))
-                  .fontSize(14)
-                  .fontColor([$r('app.color.text_secondary')])
-                Text(this.comic.comments.toString())
-                  .fontSize(13).fontColor($r('app.color.text_secondary'))
-              }
-            }
-            Text(Translations.t('jm_name'))
-              .fontSize(12).fontColor(this.themeColor)
-              .padding({ left: 8, right: 8, top: 3, bottom: 3 })
-              .backgroundColor($r('app.color.bg_fill'))
-              .borderRadius(10)
-            Button(this.primaryLabel())
-              .width('100%')
-              .height(44)
-              .fontSize(15)
-              .fontColor($r('app.color.text_on_brand'))
-              .backgroundColor(this.themeColor)
-              .borderRadius(22)
-              .margin({ top: 4 })
-              .onClick(() => { this.primaryRead(); })
-              .id('heroReadButton')
+  @Builder
+  heroSection() {
+    // 前景：封面 + 基础信息 + 开始阅读 + 操作按钮
+    Column({ space: 12 }) {
+      Row({ space: 16 }) {
+        Image(this.coverSource())
+          .width('36%').constraintSize({ maxWidth: 180 }).aspectRatio(0.72)
+          .objectFit(ImageFit.Contain)
+          .borderRadius(10)
+          .backgroundColor($r('app.color.bg_fill'))
+          .shadow({ radius: 12, color: $r('app.color.shadow') })
+        Column({ space: 8 }) {
+          Text(this.comic.title)
+            .fontSize(20).fontWeight(FontWeight.Bold)
+            .copyOption(CopyOptions.LocalDevice)
+            .fontColor($r('app.color.text_primary'))
+            .maxLines(this.detailsExpanded ? 1000 : 3).textOverflow({ overflow: TextOverflow.Ellipsis })
+          if (this.comic.author.length > 0) {
+            Text(Translations.t('author') + ': ' + this.comic.author)
+              .fontSize(14).fontColor($r('app.color.text_secondary'))
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
           }
-          .layoutWeight(1).alignItems(HorizontalAlign.Start)
+          Row({ space: 12 }) {
+            Row({ space: 4 }) {
+              SymbolGlyph(this.isLiked ? $r('sys.symbol.heart_fill') : $r('sys.symbol.heart'))
+                .fontSize(14)
+                .fontColor([this.isLiked ? $r('app.color.danger') : ThemePalette.icon(this.themeColor)])
+              Text(this.comic.likes.toString())
+                .fontSize(13).fontColor($r('app.color.text_secondary'))
+            }
+            Row({ space: 4 }) {
+              SymbolGlyph($r('sys.symbol.message'))
+                .fontSize(14)
+                .fontColor([ThemePalette.icon(this.themeColor)])
+              Text(this.comic.comments.toString())
+                .fontSize(13).fontColor($r('app.color.text_secondary'))
+            }
+          }
+          Text(this.resumePage > 0 ? Translations.t('read_to_page') + (this.resumePage + 1) +
+            Translations.t('shelf_page') : Translations.t('jm_name'))
+            .fontSize(12).fontColor($r('app.color.text_secondary'))
+            .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+            .backgroundColor($r('app.color.bg_fill'))
+            .borderRadius(10)
+          Button(this.primaryLabel())
+            .width('100%')
+            .height(44)
+            .fontSize(15)
+            .buttonStyle(ButtonStyleMode.EMPHASIZED)
+            .borderRadius(22)
+            .margin({ top: 4 })
+            .onClick(() => { this.primaryRead(); })
+            .id('heroReadButton')
         }
-        .width('100%')
-
-        this.heroActionRow()
+        .layoutWeight(1).alignItems(HorizontalAlign.Start)
       }
       .width('100%')
-      .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.TOP])
-      .padding({ left: 16, right: 16, top: this.topAvoid + 56, bottom: 16 })
+
+      DetailActionBar({
+        isLiked: this.isLiked,
+        isDownloaded: this.isDownloaded,
+        onComments: () => { this.openComments(); },
+        onShare: () => { this.share(); },
+        onLike: () => { this.toggleLike(); },
+        onDownload: () => { this.download(); }
+      })
     }
     .width('100%')
-    .height(360)
+    .padding({ left: 16, right: 16, top: this.topAvoid + 56, bottom: 16 })
+    // 由内容撑高，长标题和大字体下操作栏也留在封面内。
+    .background(this.heroBackdrop(), { ignoresLayoutSafeAreaEdges: [LayoutSafeAreaEdge.TOP] })
     .id('heroSection')
-    .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
   }
 
   @Builder
   navTitleBar() {
-    Row({ space: 8 }) {
-      Button({ type: ButtonType.Normal, stateEffect: true }) {
-        SymbolGlyph($r('sys.symbol.chevron_left'))
-          .fontSize(24)
-          .fontColor([$r('app.color.content_on_media')])
-      }
-      .width(40).height(40)
-      .borderRadius(24)
-      .backgroundColor(Color.Transparent)
-      .systemMaterial(this.favoriteMaterial)
-      .onClick(() => { NavUtil.back(); })
-      Blank().layoutWeight(1)
-      Button({ type: ButtonType.Normal, stateEffect: true }) {
-        if (this.favOperating) {
-          LoadingProgress()
-            .width(20).height(20)
-            .color($r('app.color.content_on_media'))
-        } else {
-          SymbolGlyph($r('sys.symbol.star'))
-            .fontSize(20)
-            .fontColor([this.isFavorite ? this.themeColor : $r('app.color.content_on_media')])
+    Column() {
+      Row({ space: 8 }) {
+        Blank().layoutWeight(1)
+        Button({ type: ButtonType.Normal, stateEffect: true }) {
+          if (this.favOperating) {
+            LoadingProgress()
+              .width(20).height(20)
+              .color($r('app.color.text_primary'))
+          } else {
+            SymbolGlyph(this.isFavorite ? $r('sys.symbol.star_fill') : $r('sys.symbol.star'))
+              .fontSize(20)
+              .fontColor([ThemePalette.icon(this.themeColor)])
+          }
         }
+        .width(44).height(44)
+        .borderRadius(24)
+        .backgroundColor(this.titleMaterial === undefined ? $r('app.color.bg_surface') : Color.Transparent)
+        .systemMaterial(this.titleMaterial)
+        .accessibilityText(Translations.t('favorite_title'))
+        .accessibilitySelected(this.isFavorite)
+        .onClick(() => { this.toggleFavorite(); })
       }
-      .width(40).height(40)
-      .borderRadius(24)
-      .backgroundColor(Color.Transparent)
-      .systemMaterial(this.favoriteMaterial)
-      .onClick(() => { this.toggleFavorite(); })
+      .width('calc(100% - 56vp)')
+      .height(56)
+      .padding({ left: 12, right: 12 })
+      .alignItems(VerticalAlign.Center)
     }
     .width('100%')
-    .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+    .height('100%')
+    .padding({ top: this.topAvoid })
+    .alignItems(HorizontalAlign.Start)
+    .justifyContent(FlexAlign.Start)
   }
 
   /** 基本信息行：label chip + 值 chip（点击值即跳转搜索）。长文本（名称/超长作者）宽度限制在行内、超长换行最多 2 行 */
   @Builder
-  infoRow(label: string, value: string, expand: boolean) {
+  infoRow(label: string, value: string) {
     Row({ space: ChipTokens.GAP }) {
       Text(label)
         .fontSize(ChipTokens.FONT_SIZE)
@@ -692,23 +700,24 @@ export struct ComicDetailPage {
         .backgroundColor($r('app.color.bg_fill'))
         .borderRadius(ChipTokens.RADIUS)
       Text(value)
+        .copyOption(CopyOptions.LocalDevice)
         .fontSize(ChipTokens.FONT_SIZE)
-        .fontColor(this.themeColor)
+        .fontColor(ThemePalette.link(this.themeColor))
         .backgroundColor($r('app.color.bg_fill'))
         .padding({
           left: ChipTokens.PAD_H, right: ChipTokens.PAD_H,
           top: ChipTokens.PAD_V, bottom: ChipTokens.PAD_V
         })
         .borderRadius(ChipTokens.RADIUS)
-        .maxLines(this.isLongValue(expand, value) ? 2 : 1)
+        .maxLines(this.detailsExpanded ? 1000 : 2)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
-        .layoutWeight(this.isLongValue(expand, value) ? 1 : 0)
+        .constraintSize({ maxWidth: '75%' })
         .onClick(() => { this.searchTag(value); })
     }
     .width('100%')
     .alignItems(VerticalAlign.Center)
     .id('infoRow' + label)
-    .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
+
   }
 
   @Builder
@@ -721,32 +730,28 @@ export struct ComicDetailPage {
       Scroll() {
         Row({ space: 10 }) {
           ForEach(this.relatedVisible, (c: Comic) => {
-            Column({ space: 6 }) {
-              NetworkImage({ url: c.coverUrl, comicId: c.id, imgWidth: 104, imgHeight: 146, imgBorderRadius: 8 })
-              Text(c.title)
-                .fontSize(12).fontColor($r('app.color.text_primary'))
-                .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
-                .width(104)
-                .textAlign(TextAlign.Start)
-            }
-            .width(104)
-            .onClick(() => { this.openRelated(c.id, c.source); })
+            ShelfTile({
+              title: c.title, comicId: c.id, coverUrl: c.coverUrl, showCover: true,
+              onOpen: () => { this.openRelated(c.id, c.source); }
+            })
             .id('related' + c.id)
-            .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
+
           }, (c: Comic) => c.id)
         }
-        .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
+
       }
+      .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
       .scrollable(ScrollDirection.Horizontal)
       .scrollBar(BarState.Off)
       .edgeEffect(EdgeEffect.Spring)
       .width('100%')
-      .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
+
     }
+    .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
     .width('100%')
     .padding({ left: 16, right: 16, top: 16 })
     .id('relatedSection')
-    .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
+
   }
 
   @Builder
@@ -759,7 +764,7 @@ export struct ComicDetailPage {
           .layoutWeight(1)
         Text(Translations.t('sort'))
           .fontSize(13)
-          .fontColor(this.themeColor)
+          .fontColor(ThemePalette.link(this.themeColor))
           .padding({ left: 12, right: 12, top: 6, bottom: 6 })
           .backgroundColor($r('app.color.bg_fill'))
           .borderRadius(12)
@@ -775,7 +780,9 @@ export struct ComicDetailPage {
           GridItem() {
             Text(chapter.title.length > 0 ? chapter.title : `${chapter.order}`)
               .fontSize(13)
-              .fontColor(this.resumeChapterOrder === chapter.order ? this.themeColor : $r('app.color.text_primary'))
+              .accessibilitySelected(this.resumeChapterOrder === chapter.order)
+              .fontWeight(this.resumeChapterOrder === chapter.order ? FontWeight.Bold : FontWeight.Regular)
+              .fontColor(this.resumeChapterOrder === chapter.order ? ThemePalette.link(this.themeColor) : $r('app.color.text_primary'))
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
               .width('100%')
@@ -786,19 +793,23 @@ export struct ComicDetailPage {
               .onClick(() => { this.startReading(chapter.order); })
             }
             .id('chapter' + chapter.id)
-            .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
+
           }, (chapter: Chapter) => chapter.id + chapter.order.toString())
       }
-      .columnsTemplate('1fr 1fr 1fr')
+      .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
+      .columnsTemplate(this.chapterColumns)
+      .onAreaChange((_old: Area, area: Area) => {
+        this.chapterColumns = ContentLayout.template(Number(area.width),
+          this.getUIContext().fp2px(16) / this.getUIContext().vp2px(16));
+      })
       .columnsGap(8)
       .rowsGap(8)
       .width('100%')
-      .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
 
       if (this.chapters.length > CHAPTER_COLLAPSE_THRESHOLD && !this.showAllChapters) {
         Text(`${Translations.t('show_all')} (${this.chapters.length})`)
           .fontSize(13)
-          .fontColor(this.themeColor)
+          .fontColor(ThemePalette.link(this.themeColor))
           .width('100%').height(40)
           .textAlign(TextAlign.Center)
           .onClick(() => {
@@ -807,83 +818,11 @@ export struct ComicDetailPage {
           })
       }
     }
+    .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
     .width('100%')
     .padding({ left: 16, right: 16, top: 8, bottom: 8 })
     .id('chapterGrid')
-    .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
-  }
 
-  @Builder
-  heroActionRow() {
-    Row({ space: 17 }) {
-      Button({type:ButtonType.Circle, stateEffect: true }) {
-        Column({ space: 5 }) {
-          SymbolGlyph($r('sys.symbol.message'))
-            .fontSize(24)
-            .fontColor([$r('app.color.text_primary')])
-          Text(Translations.t('comments'))
-            .fontSize(12)
-            .fontColor($r('app.color.text_primary'))
-        }
-        .alignItems(HorizontalAlign.Center)
-      }
-      .layoutWeight(1)
-      .height(72)
-      .backgroundColor(Color.Transparent)
-      .onClick(() => { this.openComments(); })
-
-      Button({type:ButtonType.Circle, stateEffect: true }) {
-        Column({ space: 5 }) {
-          SymbolGlyph($r('sys.symbol.share'))
-            .fontSize(24)
-            .fontColor([$r('app.color.text_primary')])
-          Text(Translations.t('share'))
-            .fontSize(12)
-            .fontColor($r('app.color.text_primary'))
-        }
-        .alignItems(HorizontalAlign.Center)
-      }
-      .layoutWeight(1)
-      .height(72)
-      .backgroundColor(Color.Transparent)
-      .onClick(() => { this.share(); })
-
-      Button({type:ButtonType.Circle, stateEffect: true }) {
-        Column({ space: 5 }) {
-          SymbolGlyph($r('sys.symbol.heart'))
-            .fontSize(24)
-            .fontColor([this.isLiked ? $r('app.color.danger') : $r('app.color.text_primary')])
-          Text(Translations.t('likes'))
-            .fontSize(12)
-            .fontColor(this.isLiked ? $r('app.color.danger') : $r('app.color.text_primary'))
-        }
-        .alignItems(HorizontalAlign.Center)
-      }
-      .layoutWeight(1)
-      .height(72)
-      .backgroundColor(Color.Transparent)
-      .onClick(() => { this.toggleLike(); })
-
-      Button({type:ButtonType.Circle, stateEffect: true }) {
-        Column({ space: 5 }) {
-          SymbolGlyph(this.isDownloaded
-            ? $r('sys.symbol.checkmark_circle_fill') : $r('sys.symbol.arrow_down_circle'))
-            .fontSize(24)
-            .fontColor([this.isDownloaded ? this.themeColor : $r('app.color.text_primary')])
-          Text(this.isDownloaded ? Translations.t('dl_done') : Translations.t('download'))
-            .fontSize(12)
-            .fontColor(this.isDownloaded ? this.themeColor : $r('app.color.text_primary'))
-        }
-        .alignItems(HorizontalAlign.Center)
-      }
-      .layoutWeight(1)
-      .height(72)
-      .backgroundColor(Color.Transparent)
-      .onClick(() => { this.download(); })
-    }
-    .width('100%')
-    .alignItems(VerticalAlign.Center)
-    .id('heroActionRow')
   }
 
   private primaryLabel(): string {
@@ -899,7 +838,7 @@ export struct ComicDetailPage {
     Row({ space: 8 }) {
       SymbolGlyph($r('sys.symbol.folder'))
         .fontSize(18)
-        .fontColor([this.themeColor])
+        .fontColor([ThemePalette.icon(this.themeColor)])
       Text(label)
         .fontSize(15).fontColor($r('app.color.text_primary'))
         .layoutWeight(1)
@@ -907,7 +846,7 @@ export struct ComicDetailPage {
         .textOverflow({ overflow: TextOverflow.Ellipsis })
       SymbolGlyph($r('sys.symbol.chevron_right'))
         .fontSize(13)
-        .fontColor([$r('app.color.text_tertiary')])
+        .fontColor([ThemePalette.icon(this.themeColor)])
     }
     .width('100%').height(50)
     .padding({ left: 16, right: 16 })
@@ -949,8 +888,10 @@ export struct ComicDetailPage {
               this.favFolderRow(folder.name, folder.id)
             }, (folder: JmFolder) => folder.id + folder.name)
           }
+          .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
           .width('100%')
         }
+        .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
         .layoutWeight(1)
         .align(Alignment.TopStart)
         .scrollBar(BarState.Off)
@@ -959,7 +900,6 @@ export struct ComicDetailPage {
           scrollForward: NestedScrollMode.PARENT_FIRST,
           scrollBackward: NestedScrollMode.SELF_FIRST,
         })
-        .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM])
 
         Divider()
           .color($r('app.color.divider'))
@@ -970,25 +910,24 @@ export struct ComicDetailPage {
             .fontSize(14)
             .fontColor($r('app.color.text_primary'))
             .placeholderColor($r('app.color.text_secondary'))
-            .caretColor(this.themeColor)
             .layoutWeight(1)
             .backgroundColor($r('app.color.bg_surface'))
             .onChange((v: string) => { this.newFolderName = v; })
           Button(Translations.t('confirm'))
             .fontSize(14)
-            .backgroundColor(this.themeColor)
-            .fontColor($r('app.color.text_on_brand'))
+            .buttonStyle(ButtonStyleMode.EMPHASIZED)
             .onClick(() => { this.createFolder(); })
         }
         .width('100%')
         .padding({ left: 16, right: 16, top: 4, bottom: 16 })
-        .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM])
+
       }
     }
+    .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
     .width('100%')
     .height('100%')
     .id('favSheetContent')
-    .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM])
+
   }
 
   @Builder
@@ -996,7 +935,7 @@ export struct ComicDetailPage {
     Row({ space: 10 }) {
       SymbolGlyph($r('sys.symbol.checkmark_circle_fill'))
         .fontSize(20)
-        .fontColor([this.dlPicks.includes(chapter.id) ? this.themeColor : $r('app.color.text_tertiary')])
+        .fontColor([this.dlPicks.includes(chapter.id) ? ThemePalette.icon(this.themeColor) : $r('app.color.text_tertiary')])
         .opacity(this.dlPicks.includes(chapter.id) ? 1 : 0.35)
       Column({ space: 2 }) {
         Text(chapter.title.length > 0 ? chapter.title : `${chapter.order}`)
@@ -1036,7 +975,7 @@ export struct ComicDetailPage {
           .layoutWeight(1)
         Text(Translations.t('select_all'))
           .fontSize(13)
-          .fontColor(this.themeColor)
+          .fontColor(ThemePalette.link(this.themeColor))
           .padding({ left: 12, right: 12, top: 6, bottom: 6 })
           .backgroundColor($r('app.color.bg_fill'))
           .borderRadius(12)
@@ -1058,8 +997,10 @@ export struct ComicDetailPage {
             this.dlChapterRow(chapter)
           }, (chapter: Chapter): string => chapter.id + chapter.order.toString())
         }
+        .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
         .width('100%')
       }
+      .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
       .layoutWeight(1)
       .align(Alignment.TopStart)
       .scrollBar(BarState.Off)
@@ -1068,7 +1009,6 @@ export struct ComicDetailPage {
         scrollForward: NestedScrollMode.PARENT_FIRST,
         scrollBackward: NestedScrollMode.SELF_FIRST,
       })
-      .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM])
 
       Divider()
         .color($r('app.color.divider'))
@@ -1079,20 +1019,19 @@ export struct ComicDetailPage {
           { type: ButtonType.ROUNDED_RECTANGLE, stateEffect: true })
           .width('100%')
           .buttonStyle(ButtonStyleMode.EMPHASIZED)
-          .backgroundColor(this.themeColor)
-          .fontColor($r('app.color.text_on_brand'))
           .enabled(this.dlPicks.length > 0)
           .opacity(this.dlPicks.length > 0 ? 1 : 0.4)
           .onClick(() => { this.startDl(); })
       }
       .width('100%')
       .padding({ left: 16, right: 16, top: 8, bottom: 16 })
-      .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM])
+
     }
+    .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
     .width('100%')
     .height('100%')
     .id('dlSheetContent')
-    .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM])
+
   }
 
   build() {
@@ -1105,19 +1044,18 @@ export struct ComicDetailPage {
             }
             .width('100%').height('100%')
             .justifyContent(FlexAlign.Center)
-            .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
+
           } else if (this.error.length > 0) {
             Column({ space: 12 }) {
               Text(this.error).fontSize(14).fontColor($r('app.color.danger'))
               Button(Translations.t('retry'))
                 .fontSize(14)
-                .backgroundColor(this.themeColor)
-                .fontColor($r('app.color.text_on_brand'))
+                .buttonStyle(ButtonStyleMode.EMPHASIZED)
                 .onClick(() => { this.loadDetail(); })
             }
             .width('100%').height('100%')
             .justifyContent(FlexAlign.Center)
-            .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
+
           } else {
             Scroll() {
               Column({ space: 0 }) {
@@ -1125,27 +1063,31 @@ export struct ComicDetailPage {
 
                 if (this.comic.description.length > 0) {
                   Text(this.comic.description)
+                    .copyOption(CopyOptions.LocalDevice)
+                    .maxLines(this.detailsExpanded ? 1000 : 3)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
                     .fontSize(14)
                     .fontColor($r('app.color.text_primary'))
                     .lineHeight(22)
                     .width('100%')
                     .padding({ left: 16, right: 16, top: 14 })
-                    .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
+
                 }
 
-                // 基本信息栏：名称 / ID / 作者（与标签同级）
-                Column({ space: 8 }) {
-                  this.infoRow(Translations.t('name_label'), this.comic.title, true)
-                  this.infoRow(Translations.t('id_label'), this.comicId, false)
-                  if (this.comic.author.length > 0) {
-                    this.infoRow(Translations.t('author'), this.comic.author, false)
+                Column({ space: 4 }) {
+                  this.infoRow(Translations.t('id_label'), this.comicId)
+                  if (this.detailsExpanded) {
+                    this.infoRow(Translations.t('name_label'), this.comic.title)
+                    if (this.comic.author.length > 0) {
+                      this.infoRow(Translations.t('author'), this.comic.author)
+                    }
                   }
                 }
                 .width('100%')
+                .alignItems(HorizontalAlign.Start)
                 .padding({ left: 16, right: 16, top: 12 })
-                .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
 
-                if (this.visibleCategories().length > 0) {
+                if (this.detailsExpanded && this.visibleCategories().length > 0) {
                   Flex({ wrap: FlexWrap.Wrap }) {
                     Text(Translations.t('tags_label'))
                       .fontSize(ChipTokens.FONT_SIZE)
@@ -1161,7 +1103,7 @@ export struct ComicDetailPage {
                     ForEach(this.visibleCategories(), (tag: string) => {
                       Text(tag)
                         .fontSize(ChipTokens.FONT_SIZE)
-                        .fontColor(this.themeColor)
+                        .fontColor(ThemePalette.link(this.themeColor))
                         .backgroundColor($r('app.color.bg_fill'))
                         .borderRadius(ChipTokens.RADIUS)
                         .padding({
@@ -1175,8 +1117,31 @@ export struct ComicDetailPage {
                   }
                   .width('100%')
                   .padding({ left: 16, right: 16, top: 12 })
-                  .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
                 }
+
+                Row() {
+                  Button({ type: ButtonType.Capsule, stateEffect: true }) {
+                    Row({ space: 4 }) {
+                      Text(Translations.t(this.detailsExpanded ? 'less_details' : 'more_details'))
+                        .fontSize(14)
+                        .fontWeight(FontWeight.Medium)
+                        .fontColor($r('app.color.text_primary'))
+                      SymbolGlyph($r('sys.symbol.chevron_right'))
+                        .fontSize(12)
+                        .fontColor([$r('app.color.text_secondary')])
+                        .rotate({ x: 0, y: 0, z: 1, angle: this.detailsExpanded ? -90 : 90 })
+                    }
+                  }
+                  .height(36)
+                  .padding({ left: 16, right: 16 })
+                  .backgroundColor($r('app.color.bg_fill'))
+                  .accessibilityText(Translations.t(this.detailsExpanded ? 'less_details' : 'more_details'))
+                  .onClick(() => { this.detailsExpanded = !this.detailsExpanded; })
+                  .id('toggleDetails')
+                }
+                .width('100%')
+                .justifyContent(FlexAlign.Center)
+                .padding({ top: 4, bottom: 4 })
 
                 if (this.chapters.length > 1) {
                   this.chapterGrid()
@@ -1186,27 +1151,32 @@ export struct ComicDetailPage {
                   this.relatedSection()
                 }
 
-                Blank().height(32 + this.bottomAvoid)
+                Blank().height(32)
               }
+              .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
               .width('100%')
-              .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
+              .constraintSize({ maxWidth: 960 })
+
             }
+            .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
             .layoutWeight(1)
             .scrollBar(BarState.Off)
             .edgeEffect(EdgeEffect.Spring)
-            .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
+
           }
         }
+        .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
         .width('100%').height('100%')
-        .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
+
         // 单 bindSheet 复用：同一节点仅允许一个 bindSheet，双绑会互相覆盖（收藏 sheet 弹不出的根因）
         // preferType 显式 BOTTOM：平板横屏窗口宽 ≥840vp 时默认跟手/居中样式，detents(MEDIUM/LARGE)
         // 在该样式下不生效（固定 560vp），内容 height('100%') 失去约束会把底部「开始下载」按钮挤出屏
         .bindSheet($$this.showSheet,
           this.sheetKind === 'fav' ? this.favSheetContent() : this.dlSheetContent(), {
+            systemMaterial: this.sheetMaterial,
+            blurStyle: this.sheetMaterial === undefined ? BlurStyle.COMPONENT_THICK : undefined,
             preferType: SheetType.BOTTOM,
             detents: [SheetSize.MEDIUM, SheetSize.LARGE],
-            blurStyle: BlurStyle.COMPONENT_THICK,
             showClose: true,
             title: {
               title: this.sheetKind === 'fav'
@@ -1216,18 +1186,15 @@ export struct ComicDetailPage {
             scrollSizeMode: ScrollSizeMode.CONTINUOUS,
             shouldDismiss: () => {
               this.showSheet = false;
-            },
-            systemMaterial: new uiMaterial.ImmersiveMaterial({
-              style: uiMaterial.ImmersiveStyle.ULTRA_THIN,
-            })
+            }
           })
       
     }
-    .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
-    .title(this.navTitleBar(), { barStyle: BarStyle.STACK, backgroundColor: Color.Transparent })
-    .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
-    .hideBackButton(true)
+
+    .title({ builder: this.navTitleBar(), height: this.topAvoid * 2 + 56 }, { barStyle: BarStyle.STACK, backgroundColor: Color.Transparent, systemMaterial: NativeMaterial.title(true) })
+    .hideBackButton(false)
     .onShown(() => { this.checkResume(); })
     .backgroundColor($r('app.color.bg_page'))
+    .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
   }
 }

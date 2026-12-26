@@ -243,12 +243,18 @@ export class Database {
       predicates.orderByDesc('downloadTime');
       const resultSet = await Database.store.query(predicates,
         ['id', 'title', 'coverUrl', 'source', 'downloadPath', 'downloadTime']);
-      const results: DownloadItem[] = [];
-      while (resultSet.goToNextRow()) {
-        results.push(Database.rowToDownloadItem(resultSet));
+      try {
+        const results: DownloadItem[] = [];
+        while (resultSet.goToNextRow()) {
+          const item: DownloadItem | null = Database.rowToDownloadItem(resultSet);
+          if (item !== null) {
+            results.push(item);
+          }
+        }
+        return results;
+      } finally {
+        resultSet.close();
       }
-      resultSet.close();
-      return results;
     } catch (e) {
       Logger.error(TAG, `queryDownloads failed: ${Logger.describe(e)}`);
       return [];
@@ -263,25 +269,31 @@ export class Database {
       predicates.equalTo('id', id).equalTo('source', source);
       const resultSet = await Database.store.query(predicates,
         ['id', 'title', 'coverUrl', 'source', 'downloadPath', 'downloadTime']);
-      const item: DownloadItem | null = resultSet.goToNextRow() ?
-        Database.rowToDownloadItem(resultSet) : null;
-      resultSet.close();
-      return item;
+      try {
+        return resultSet.goToNextRow() ? Database.rowToDownloadItem(resultSet) : null;
+      } finally {
+        resultSet.close();
+      }
     } catch (e) {
       Logger.error(TAG, `queryDownload failed: ${Logger.describe(e)}`);
       return null;
     }
   }
 
-  private static rowToDownloadItem(resultSet: relationalStore.ResultSet): DownloadItem {
-    const item = new DownloadItem();
-    item.id = resultSet.getString(resultSet.getColumnIndex('id'));
-    item.title = ChineseConversion.t2s(resultSet.getString(resultSet.getColumnIndex('title')));
-    item.coverUrl = JmApi.rehostUrl(resultSet.getString(resultSet.getColumnIndex('coverUrl')));
-    item.source = resultSet.getString(resultSet.getColumnIndex('source'));
-    item.downloadPath = resultSet.getString(resultSet.getColumnIndex('downloadPath'));
-    item.downloadTime = resultSet.getLong(resultSet.getColumnIndex('downloadTime'));
-    return item;
+  private static rowToDownloadItem(resultSet: relationalStore.ResultSet): DownloadItem | null {
+    try {
+      const item = new DownloadItem();
+      item.id = resultSet.getString(resultSet.getColumnIndex('id'));
+      item.title = ChineseConversion.t2s(resultSet.getString(resultSet.getColumnIndex('title')));
+      item.coverUrl = JmApi.rehostUrl(resultSet.getString(resultSet.getColumnIndex('coverUrl')));
+      item.source = resultSet.getString(resultSet.getColumnIndex('source'));
+      item.downloadPath = resultSet.getString(resultSet.getColumnIndex('downloadPath'));
+      item.downloadTime = resultSet.getLong(resultSet.getColumnIndex('downloadTime'));
+      return item;
+    } catch (e) {
+      Logger.exception(TAG, 'Invalid download row', e);
+      return null;
+    }
   }
 
   // --- Download chapters (章节下载任务) ---
@@ -308,7 +320,7 @@ export class Database {
       predicates.equalTo('chapterId', task.chapterId).equalTo('comicId', task.comicId);
       const bucket: relationalStore.ValuesBucket = {
         'pageCount': task.pageCount, 'progress': task.progress,
-        'status': task.status, 'updateTime': Date.now()
+        'status': task.status, 'localDir': task.localDir, 'updateTime': Date.now()
       };
       await Database.store.update(bucket, predicates);
     } catch (e) {
@@ -515,55 +527,56 @@ export class Database {
   }
 
   static async queryComicCache(comicId: string, source: string): Promise<ComicCacheRow | null> {
-    if (!Database.store) return null;
-    try {
-      return await Database.queryComicCacheCols(comicId, source, true);
-    } catch (e) {
-      // relatedJson 列缺失（ALTER 迁移未生效）时降级按旧列查，保住离线详情入口
-      Logger.error(TAG, `queryComicCache retry legacy: ${Logger.describe(e)}`);
-      try {
-        return await Database.queryComicCacheCols(comicId, source, false);
-      } catch (e2) {
-        Logger.error(TAG, `queryComicCache failed: ${Logger.describe(e2)}`);
-        return null;
-      }
-    }
+    return Database.queryComicCacheCols(comicId, source, true);
   }
 
   private static async queryComicCacheCols(comicId: string, source: string,
     withRelated: boolean): Promise<ComicCacheRow | null> {
     if (!Database.store) return null;
-    const predicates = new relationalStore.RdbPredicates('comic_cache');
-    predicates.equalTo('comicId', comicId).equalTo('source', source);
-    const columns: string[] = ['comicId', 'source', 'title', 'coverUrl', 'description',
-      'author', 'categoriesJson', 'likes', 'commentCount', 'chaptersJson', 'commentsJson',
-      'commentMaxPage', 'updateTime'];
-    if (withRelated) {
-      columns.push('relatedJson');
-    }
-    const resultSet = await Database.store.query(predicates, columns);
-    let row: ComicCacheRow | null = null;
-    if (resultSet.goToNextRow()) {
-      row = new ComicCacheRow();
-      row.comicId = resultSet.getString(resultSet.getColumnIndex('comicId'));
-      row.source = resultSet.getString(resultSet.getColumnIndex('source'));
-      row.title = resultSet.getString(resultSet.getColumnIndex('title'));
-      row.coverUrl = JmApi.rehostUrl(resultSet.getString(resultSet.getColumnIndex('coverUrl')));
-      row.description = resultSet.getString(resultSet.getColumnIndex('description'));
-      row.author = resultSet.getString(resultSet.getColumnIndex('author'));
-      row.categoriesJson = resultSet.getString(resultSet.getColumnIndex('categoriesJson'));
-      row.likes = resultSet.getLong(resultSet.getColumnIndex('likes'));
-      row.commentCount = resultSet.getLong(resultSet.getColumnIndex('commentCount'));
-      row.chaptersJson = resultSet.getString(resultSet.getColumnIndex('chaptersJson'));
-      row.commentsJson = resultSet.getString(resultSet.getColumnIndex('commentsJson'));
-      row.commentMaxPage = resultSet.getLong(resultSet.getColumnIndex('commentMaxPage'));
+    try {
+      const predicates = new relationalStore.RdbPredicates('comic_cache');
+      predicates.equalTo('comicId', comicId).equalTo('source', source);
+      const columns: string[] = ['comicId', 'source', 'title', 'coverUrl', 'description',
+        'author', 'categoriesJson', 'likes', 'commentCount', 'chaptersJson', 'commentsJson',
+        'commentMaxPage', 'updateTime'];
       if (withRelated) {
-        row.relatedJson = resultSet.getString(resultSet.getColumnIndex('relatedJson'));
+        columns.push('relatedJson');
       }
-      row.updateTime = resultSet.getLong(resultSet.getColumnIndex('updateTime'));
+      const resultSet = await Database.store.query(predicates, columns);
+      try {
+        let row: ComicCacheRow | null = null;
+        if (resultSet.goToNextRow()) {
+          row = new ComicCacheRow();
+          row.comicId = resultSet.getString(resultSet.getColumnIndex('comicId'));
+          row.source = resultSet.getString(resultSet.getColumnIndex('source'));
+          row.title = resultSet.getString(resultSet.getColumnIndex('title'));
+          row.coverUrl = JmApi.rehostUrl(resultSet.getString(resultSet.getColumnIndex('coverUrl')));
+          row.description = resultSet.getString(resultSet.getColumnIndex('description'));
+          row.author = resultSet.getString(resultSet.getColumnIndex('author'));
+          row.categoriesJson = resultSet.getString(resultSet.getColumnIndex('categoriesJson'));
+          row.likes = resultSet.getLong(resultSet.getColumnIndex('likes'));
+          row.commentCount = resultSet.getLong(resultSet.getColumnIndex('commentCount'));
+          row.chaptersJson = resultSet.getString(resultSet.getColumnIndex('chaptersJson'));
+          row.commentsJson = resultSet.getString(resultSet.getColumnIndex('commentsJson'));
+          row.commentMaxPage = resultSet.getLong(resultSet.getColumnIndex('commentMaxPage'));
+          if (withRelated) {
+            row.relatedJson = resultSet.getString(resultSet.getColumnIndex('relatedJson'));
+          }
+          row.updateTime = resultSet.getLong(resultSet.getColumnIndex('updateTime'));
+        }
+        return row;
+      } finally {
+        resultSet.close();
+      }
+    } catch (e) {
+      if (withRelated) {
+        // 旧数据库可能缺少 relatedJson。关闭本轮结果集后仅按旧列重试一次。
+        Logger.warn(TAG, 'queryComicCache retry legacy: ' + Logger.describe(e));
+        return Database.queryComicCacheCols(comicId, source, false);
+      }
+      Logger.exception(TAG, 'queryComicCache failed', e);
+      return null;
     }
-    resultSet.close();
-    return row;
   }
 
   static async removeComicCache(comicId: string, source: string): Promise<void> {

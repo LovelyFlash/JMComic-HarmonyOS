@@ -24,7 +24,7 @@ class CategorySection {
 
 @Component
 export struct CategoryPage {
-  @StorageLink('bottomRectHeight') bottomRectHeight: number = 0;
+  @StorageProp('topAvoidHeight') topAvoid: number = 0
 
   private makeSections(): CategorySection[] {
     const list: CategorySection[] = [];
@@ -154,21 +154,23 @@ export struct CategoryPage {
                   .width('100%')
                 this.entryChips(section)
               }
-              .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
+
               .width('100%')
               .id('categorySection' + section.title)
             }, (section: CategorySection) => section.title)
           }
-          .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
+          .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
+
           .width('100%')
-          .padding({ left: 16, right: 16, top: 12, bottom: 96 })
+          .constraintSize({ maxWidth: 960 })
+          .padding({ left: 16, right: 16 })
         }
-        .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
-        .padding({ bottom: this.bottomRectHeight })
+        .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
+        .contentStartOffset(this.topAvoid + 12)
+        .contentEndOffset(104)
         .layoutWeight(1)
         .scrollBar(BarState.Off)
       }
-      .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
       .width('100%')
       .height('100%')
       .backgroundColor($r('app.color.bg_page'))

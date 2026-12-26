@@ -4,6 +4,10 @@
 
 > 本项目对照 [JMComic-Crawler-Python](https://github.com/hect0x7/JMComic-Crawler-Python)（`jm_toolkit.py` / `jm_config.py`）与 [PicaComic](https://github.com/wgh136/PicaComic) 实现，API 加解密、图片反打乱算法均与参考实现逐行对齐。
 
+## v1.3.0
+
+普通页面避让状态栏和底部系统手势区，状态栏透明、标题栏模糊覆盖状态栏，列表可透出滚动内容；搜索标题栏与系统返回键自适应排布，首页继续阅读直接进入对应章节与页码，详情展开 / 收起包含标签。此版本也整合了主题、大字号、跨章慢图、断网续读、下载恢复和目录迁移修复。 [发布说明](doc/releases/v1.3.0.md) · [安全区验收](doc/ui/safe-area-verification.md)
+
 ## 目录
 
 - [声明](#声明)
@@ -39,7 +43,7 @@ JMComic HarmonyOS 是一款运行在 HarmonyOS NEXT 上的单漫画源（JM）�
 | 项目 | 说明 |
 |------|------|
 | 包名 | `com.jmcomic.harmony` |
-| 当前版本 | 1.2.1（versionCode 22） |
+| 当前版本 | 1.3.0（versionCode 23） |
 | 目标 API | 26（HarmonyOS NEXT） |
 | 开发语言 / UI 框架 | ArkTS / ArkUI 声明式（Stage 模型，单 `entry` HAP 模块） |
 | 设备类型 | phone / tablet / 2in1 |
@@ -52,6 +56,7 @@ JMComic HarmonyOS 是一款运行在 HarmonyOS NEXT 上的单漫画源（JM）�
 - 最新漫画、分类浏览、每周必看、推荐专题、热搜词搜索、作品 ID 精确搜索与搜索历史
 - 发现页分区横滑列表（连载更新 / 推荐本本 / 去码全彩化等），主页、最新双 Tab
 - 收藏页与发现页本地列表缓存：冷启动 / 弱网先展示缓存内容再后台刷新，请求失败保留缓存列表；修复禁漫主页退出重进后空白
+- 首页继续阅读卡直接解析章节目录并跳转到上次阅读的章节与页码，不再先进入详情页；章节记录失效时回退首章
 
 **账号与收藏**
 - JM 账号登录、自动签到、多文件夹收藏夹（含收藏夹选择面板）
@@ -76,8 +81,9 @@ JMComic HarmonyOS 是一款运行在 HarmonyOS NEXT 上的单漫画源（JM）�
 
 **沉浸体验**
 - 沉浸式详情页：封面模糊大图 + 深浅自适应渐变遮罩全屏延伸，悬浮光感材质标题栏
-- 详情页信息栏：名称栏完整展示 ID / 作者 / 更新日期，标签按钮化、点击直达搜索
-- 统一 `SearchBar` 搜索栏（首页 / 搜索入口 / 搜索结果页），描边 + 投影 + 排序下拉内嵌搜索栏
+- 详情页信息栏：名称栏完整展示 ID / 作者 / 更新日期，简介、名称 / 作者与标签可通过胶囊按钮展开 / 收起，标签点击直达搜索
+- 统一 `SearchBar` 搜索栏（首页 / 搜索入口 / 搜索结果页），描边 + 投影 + 排序下拉内嵌搜索栏；搜索页与搜索入口页标题栏为无文字自适应搜索栏，与系统返回键共同占满宽度
+- 全屏安全区：状态栏与底部手势指示条背景透明，列表内容可延伸至状态栏后方，标题栏渐变模糊覆盖状态栏；普通标题页保留系统返回键；首页悬浮页签与阅读器保持沉浸布局
 - 阅读器工具栏：顶部悬浮漫画 / 章节标题，底部 HdsTabs 四按钮（自动翻页 / 章节 / 进度 / 设置），进度按钮为圆环图标，打开工具栏自动展开进度面板，进度条下提供上一章 / 下一章按钮
 - 阅读器边界交互：连续滚动模式整份列表下拉刷新式位移，松手达阈值切章；翻页模式显示过渡页提示，再次点击对应区域切章
 - 章节预载：可预载下一章页列表与首屏图片（1-2 章可设），翻页模式命中缓存直接进入下一章，连续模式自动拼接下一章实现跨章无缝滚动，超出设置的预载数据自动销毁
@@ -196,15 +202,25 @@ JMComic-HarmonyOS/
 | `ThemeManager.ets` | 深色策略（system / enabled / disabled）、主题色持久化、`windowBackground` 取值口 |
 | `Translations.ets` | 中英文案（`Translations.t(key)`） |
 | `ReadingConfig.ets` | 阅读配置（模式 / 翻页 / 缩放等） |
-| `NavUtil.ets` | 路由跳转工具（push / pushSilent / back） |
+| `NavUtil.ets` | 路由跳转工具（push / replace / back / openJmComic） |
 | `ArrayDataSource.ets` | `IDataource` 实现：`replaceAll`（整体替换）/ `addAll`（逐索引批量追加）/ `clearData` |
 | `Changelog.ets` | 应用内更新日志数据（`ReleaseNote` 倒序，关于页展示） |
 | `ToastUtil.ets` | Toast 统一封装（`UIContext.getPromptAction().showToast`） |
 
+**`ui/` 视觉与控件**
+
+- `material/NativeMaterial` 集中处理标题按钮、半模态与自适应 HDS 页签配置。
+- `material/JmSurface` 为正文提供共享背板。搜索栏、详情操作组和阅读进度面板通过 SurfaceRole 选择样式。
+- `controls/JmActionButton` 提供图标、单行标签、无障碍文本与按压反馈。
+
 **`components/` 复用组件**
 
+- `comic/ComicRow` 复用封面、标题和作者，宿主保留列表、稳定 key 和导航事件。
+- `feedback/PageStateView` 处理首屏加载、错误和空态。`feedback/LoadMoreFooter` 处理追加加载和失败重试。
+- `settings/ReadingOptionsList` 供独立阅读设置与阅读器半模态共用。阅读器响应模式、音量键和预载等变更。
+
 - 搜索类：`SearchBar`（按钮态 / 输入态 + 描边投影 + 可选排序下拉）
-- 图片类：`NetworkImage`（封面，无需反打乱）、`ReaderImage`（阅读器图片：下载 → 解码 → 反打乱，失败可重试）、`ReaderImageCache`（像素 LRU、并发队列与预取）
+- 图片类：`NetworkImage`（封面，无需反打乱）、`ReaderImage`（阅读器图片：下载 → 解码 → 反打乱，失败可重试）。像素 LRU、并发队列与预取位于 `data/cache/ReaderImageCache`
 - 设置类：`SettingItem` / `SettingSwitch` / `SettingSelect` / `SettingCheckItem` / `SettingInfoItem` / `SettingCommon`
 
 ## 核心模块深度解析
@@ -258,12 +274,9 @@ URL → Network.getBytes(http 栈) → 魔数嗅探(looksLikeImage)
 
 ### 5. 沉浸光感材质（systemMaterial）
 
-生效四条件（缺一即被框架禁用并刷 `Material inactive: out of scope`）：
+主线目标与兼容版本均为 API 26，entry 模块通过 `ohos.arkui.UIMaterial.state` 启用材质。通用 `.systemMaterial()` 仅用于 Navigation 或 NavDestination 标题栏内的节点，以及横向 Tabs 的底部 TabBar。发现页分段栏和详情页按钮走标题栏路径。HdsTabs 使用自适应档。系统半模态按设备支持情况选用系统材质或标准背景模糊。
 
-1. `AppScope/app.json5` `targetAPIVersion ≥ 26`；
-2. `module.json5` metadata `ohos.arkui.UIMaterial.state = enable`；
-3. **组件必须位于 navigation title bar / TabBar 内**（内容区组件一律 out of scope —— 详情页返回 / 收藏按钮经 `NavDestination .title()` + `barStyle: BarStyle.STACK` 悬浮标题栏实现）；
-4. 材质层级在不透明背景之下：组件 `backgroundColor(Transparent)`、`systemMaterial` 放样式属性之后、勿与 `backgroundBlurStyle` 同设、勿整页 + 子组件嵌套材质。
+正文使用 `JmSurface`，示例见 [DetailActionBar](ohos/entry/src/main/ets/pages/detail/DetailActionBar.ets)。每组控件只绘制一块背板，已有模糊背景的封面区使用静态半透明底。阅读进度面板固定深色，只有支持沉浸光感的高算力设备才启用该区域的背景模糊。长列表和漫画图片不参与实时模糊。
 
 ### 6. Network —— 双网络栈与降级
 
@@ -349,8 +362,8 @@ NavUtil.push('comicDetail', { comicId, title, source })
 ```json5
 {
   bundleName: "com.jmcomic.harmony",
-  versionCode: 22,
-  versionName: "1.2.1",
+  versionCode: 23,
+  versionName: "1.3.0",
   targetAPIVersion: 26
 }
 ```
@@ -435,7 +448,7 @@ devecocli ui layout --format json                # UI 树检查
 powershell -File scripts\build-verify.ps1
 # 仅静态检查（CI 同款）
 powershell -File scripts\build-verify.ps1 -SkipBuild
-# 本地单元测试（翻译 / ArrayDataSource，无需设备）
+# 本地单元测试（翻译、数据源、分页与查询、JmCrypto，无需设备）
 powershell -File scripts\test-local.ps1
 # 代码质量统计
 powershell -File scripts\code-audit.ps1
@@ -453,7 +466,7 @@ powershell -File scripts\code-audit.ps1
 
 1. UI 颜色一律 `$r('app.color.*')` 资源令牌（base / dark 同名自动切换），禁止硬编码色值（阅读器固定色、图片遮罩等独立令牌除外）；
 2. 新增颜色必须在 `base/element/color.json` 与 `dark/element/color.json` **同时**定义；
-3. 品牌色用 `@StorageProp('themeColor')`，默认值取 `Constants.DEFAULT_THEME_COLOR`，禁止硬编码 `'#2563EB'`；
+3. `themeColor` 仅作偏好键。默认原生控件继承系统色，其他预设交给 WithTheme，自定义前景与背景通过 ThemePalette 解析。见 [UI 设计方案](doc/ui/README.md) 与[验收记录](doc/ui/verification.md)。
 4. 不要为颜色变化挂状态（禁止 `@StorageProp('isDarkMode')` 触发重绘），资源切换无需逻辑；
 5. 系统 API 需要具体色值时，唯一取值口是 `ThemeManager.windowBackground`。
 
@@ -490,7 +503,7 @@ devecocli log --keyword JmApi --from 2m      # 请求失败：token、时间戳�
 **8. 版本发布流程（维护者）**
 
 1. 功能 / 修复以 `feat(x):`、`fix(x):`、`perf(x):` 单独提交，**与版本提交分离**；
-2. 修改 `AppScope/app.json5`（`versionCode + 1`、`versionName`）并提交 `chore(release): vX.Y.Z`；
+2. 同步 `AppScope/app.json5`、`Constants.APP_VERSION` 和 `Changelog.releases`。把清单版本改动放入最后的 `chore(release): vX.Y.Z` 提交。
 3. 运行 `scripts\build-verify.ps1` 产出签名 / 未签名 HAP；
 4. `git fetch --tags` 后打轻量 tag 指向 chore 提交，推送分支 + tag；
 5. `gh release create <tag> <signed.hap> <unsigned.hap> --title "JMComic HarmonyOS vX.Y.Z" --notes-file <UTF-8 说明>`。

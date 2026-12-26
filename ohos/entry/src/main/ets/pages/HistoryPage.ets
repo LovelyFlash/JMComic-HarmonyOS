@@ -1,12 +1,14 @@
+import { NativeMaterial } from '../ui/material/NativeMaterial';
 // pages/HistoryPage.ets - 阅读历史（可点击进入详情）- NavDestination
+import { DEFAULT_THEME_COLOR } from '../common/Constants';
 import { Translations } from '../common/Translations';
 import { NavUtil } from '../common/NavUtil';
 import { NetworkImage } from '../components/NetworkImage';
 import { Database, HistoryItem } from '../data/database/Database';
 import { ArrayDataSource } from '../common/ArrayDataSource';
-import { DEFAULT_THEME_COLOR } from '../common/Constants';
 import { ToastUtil } from '../common/ToastUtil';
 import { SymbolGlyphModifier } from '@kit.ArkUI';
+import { PageTitle } from '../components/PageTitle';
 
 @Builder
 export function HistoryPageBuilder(name: string, param: object) {
@@ -15,9 +17,9 @@ export function HistoryPageBuilder(name: string, param: object) {
 
 @Component
 export struct HistoryPage {
-  
-  @StorageProp('bottomAvoidHeight') bottomAvoid: number = 0
   @StorageProp('themeColor') themeColor: string = DEFAULT_THEME_COLOR
+  @StorageProp('topAvoidHeight') topAvoid: number = 0
+
   @StorageProp('historyChanged') @Watch('onHistoryChanged') historyChanged: number = 0
   /** LazyForEach 数据源固定为同一实例：删除/清空后必须用 replaceAll 通知刷新，
    *  重新赋值 dataSource 不会触发 LazyForEach 更新（历史列表长按删除后残留旧行即此原因）。 */
@@ -93,9 +95,31 @@ export struct HistoryPage {
     });
   }
 
+  private readingPosition(item: HistoryItem): string {
+    const page: string = Translations.t('read_to_page') + (item.lastPage + 1) + Translations.t('shelf_page');
+    return item.readTime > 0 ? page + ' · ' + new Date(item.readTime).toLocaleDateString() : page;
+  }
+
+  @Builder
+  pageTitle() {
+    PageTitle({ title: Translations.t('tab_history'), topAvoid: this.topAvoid }) {
+      Button({ type: ButtonType.Circle }) {
+        SymbolGlyph($r('sys.symbol.trash'))
+          .fontSize(22)
+          .fontColor([$r('app.color.danger')])
+      }
+      .width(44)
+      .height(44)
+      .backgroundColor(Color.Transparent)
+      .accessibilityText(Translations.t('clear_history'))
+      .onClick(() => { this.confirmClearHistory(); })
+      .id('historyClear')
+    }
+  }
+
   build() {
     NavDestination() {
-      
+
         Column({ space: 0 }) {
           if (this.loading) {
             Column({ space: 8 }) {
@@ -118,7 +142,7 @@ export struct HistoryPage {
                     NetworkImage({ url: item.coverUrl, comicId: item.id, imgWidth: 70, imgHeight: 100, imgBorderRadius: 6 })
                     Column({ space: 8 }) {
                       Text(item.title)
-                        .fontSize(15).fontWeight(FontWeight.Medium)
+                        .fontSize(16).fontWeight(FontWeight.Medium)
                         .fontColor($r('app.color.text_primary'))
                         .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
                         .width('100%')
@@ -129,8 +153,8 @@ export struct HistoryPage {
                           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
                           .width('100%')
                       }
-                      Text(item.source)
-                        .fontSize(11).fontColor(this.themeColor)
+                      Text(this.readingPosition(item))
+                        .fontSize(13).fontColor($r('app.color.text_secondary'))
                         .margin({ top: 2 })
                     }
                     .layoutWeight(1).alignItems(HorizontalAlign.Start).margin({ left: 12 })
@@ -146,37 +170,36 @@ export struct HistoryPage {
                     this.confirmDeleteHistory(item);
                   }))
                 }
+                .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
                 .id('historyRow' + item.id + item.source)
               }, (item: HistoryItem) => item.id + item.source)
             }
+            .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
             .scrollBar(BarState.Off)
             .edgeEffect(EdgeEffect.Spring)
-            .contentStartOffset(56)
+            .contentStartOffset(this.topAvoid + 56)
+            .contentEndOffset(36)
+            .constraintSize({ maxWidth: 840 })
             .width('100%')
             .height('100%')
-            .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
             .padding({ left: 16, right: 16})
           }
         }
+        .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
         .width('100%').height('100%')
-        .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
-      
+
+
     }
-    .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
-    .title(Translations.t('tab_history'),{
+
+    .title({ builder: this.pageTitle(), height: this.topAvoid * 2 + 56 }, {
       barStyle: BarStyle.STACK,
       scrollEffectOptions: {
-        scrollEffectType: ScrollEffectType.GRADUAL_BLUR }
+        scrollEffectType: ScrollEffectType.GRADUAL_BLUR
+      },
+      systemMaterial: NativeMaterial.title(true)
     })
-    .menus([
-      {
-        value: Translations.t('clear_history'),
-        symbolIcon: new SymbolGlyphModifier($r('sys.symbol.trash')),
-        action: () => { this.confirmClearHistory(); }
-      }
-    ])
-    .expandSafeArea([SafeAreaType.SYSTEM],[SafeAreaEdge.BOTTOM,SafeAreaEdge.TOP])
     .hideTitleBar(false)
     .backgroundColor($r('app.color.bg_page'))
+    .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
   }
 }
